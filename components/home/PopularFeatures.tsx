@@ -59,17 +59,7 @@ export function PopularFeatures({ onSearch }: PopularFeaturesProps) {
   const effectiveRecommendSelected = hasHistory && isRecommendSelected;
   const isTagManagementMode = showTagManager;
 
-  const {
-    movies,
-    loading,
-    hasMore,
-    prefetchRef,
-    loadMoreRef,
-  } = usePopularMovies(
-    effectiveRecommendSelected ? '' : selectedTag,
-    tags,
-    contentType
-  );
+  const tagValue = tags.find(tag => tag.id === selectedTag)?.value || '热门';
 
   const handleMovieClick = (movie: DoubanMovie) => {
     if (onSearch) {
@@ -144,8 +134,8 @@ export function PopularFeatures({ onSearch }: PopularFeaturesProps) {
         } : undefined}
       />
 
-      {!isTagManagementMode && (
-        effectiveRecommendSelected ? (
+      {effectiveRecommendSelected ? (
+        !isTagManagementMode && (
           <MovieGrid
             movies={recommendMovies}
             loading={recommendLoading}
@@ -154,17 +144,27 @@ export function PopularFeatures({ onSearch }: PopularFeaturesProps) {
             prefetchRef={recommendPrefetchRef}
             loadMoreRef={recommendLoadMoreRef}
           />
-        ) : (
-          <MovieGrid
-            movies={movies}
-            loading={loading}
-            hasMore={hasMore}
-            onMovieClick={handleMovieClick}
-            prefetchRef={prefetchRef}
-            loadMoreRef={loadMoreRef}
-          />
         )
+      ) : (
+        <PopularMovieGrid
+          key={`${contentType}:${tagValue}`}
+          tag={tagValue}
+          contentType={contentType}
+          hidden={isTagManagementMode}
+          onMovieClick={handleMovieClick}
+        />
       )}
     </div>
   );
+}
+
+function PopularMovieGrid({ tag, contentType, hidden, onMovieClick }: {
+  tag: string;
+  contentType: 'movie' | 'tv';
+  hidden: boolean;
+  onMovieClick: (movie: DoubanMovie) => void;
+}) {
+  const { retry, ...gridProps } = usePopularMovies(tag, contentType);
+  if (hidden) return null;
+  return <MovieGrid {...gridProps} onMovieClick={onMovieClick} onRetry={retry} />;
 }

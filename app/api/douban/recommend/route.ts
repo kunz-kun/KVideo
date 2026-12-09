@@ -1,45 +1,42 @@
 import { NextResponse } from 'next/server';
+import { fetchDoubanJson } from '@/lib/server/douban';
 
-export const runtime = 'edge';
+export const runtime = 'nodejs';
+export const preferredRegion = 'iad1';
 
 export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url);
-  const tag = searchParams.get('tag') || '热门';
-  const pageLimit = searchParams.get('page_limit') || '20';
-  const pageStart = searchParams.get('page_start') || '0';
-  const type = searchParams.get('type') || 'movie'; // movie or tv
+    const { searchParams } = new URL(request.url);
+    const type = searchParams.get('type') === 'tv' ? 'tv' : 'movie';
+    const tag = searchParams.get('tag') || '热门';
+    const pageLimit = searchParams.get('page_limit') || '20';
+    const pageStart = searchParams.get('page_start') || '0';
 
-  try {
-    const url = `https://movie.douban.com/j/search_subjects?type=${type}&tag=${encodeURIComponent(tag)}&sort=recommend&page_limit=${pageLimit}&page_start=${pageStart}`;
+    try {
+        const data = await fetchDoubanJson('search_subjects', {
+            type,
+            tag,
+            sort: 'recommend',
+            page_limit: pageLimit,
+            page_start: pageStart,
+        });
 
-    const response = await fetch(url, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36',
-        'Referer': 'https://movie.douban.com/',
-      },
-      next: { revalidate: 3600 }, // Cache for 1 hour
-    });
+        if (!Array.isArray(data?.subjects)) {
+            throw new Error('Invalid Douban recommendations');
+        }
 
-    if (!response.ok) {
-      throw new Error(`Douban API returned ${response.status}`);
+        const subjects = data.subjects.map((item: { cover?: string }) => ({
+            ...item,
+            cover: item.cover ? `/api/douban/image?url=${encodeURIComponent(item.cover)}` : item.cover,
+        }));
+
+        return NextResponse.json({ ...data, subjects }, {
+            headers: { 'Vercel-CDN-Cache-Control': 'public, s-maxage=3600, stale-while-revalidate=86400' },
+        });
+    } catch (error) {
+        console.error('Douban API error:', error);
+        return NextResponse.json(
+            { subjects: [], error: 'Failed to fetch recommendations' },
+            { status: 502, headers: { 'Cache-Control': 'no-store' } },
+        );
     }
-
-    const data = await response.json();
-
-    // 转换图片链接使用代理
-    if (data.subjects && Array.isArray(data.subjects)) {
-      data.subjects = data.subjects.map((item: any) => ({
-        ...item,
-        cover: item.cover ? `/api/douban/image?url=${encodeURIComponent(item.cover)}` : item.cover,
-      }));
-    }
-
-    return NextResponse.json(data);
-  } catch (error) {
-    console.error('Douban API error:', error);
-    return NextResponse.json(
-      { subjects: [], error: 'Failed to fetch recommendations' },
-      { status: 500 }
-    );
-  }
 }

@@ -1,33 +1,27 @@
 import { NextResponse } from 'next/server';
+import { fetchDoubanJson } from '@/lib/server/douban';
 
-export const runtime = 'edge';
+export const runtime = 'nodejs';
+export const preferredRegion = 'iad1';
 
 export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
-    const type = searchParams.get('type') || 'movie'; // movie or tv
+    const type = searchParams.get('type') === 'tv' ? 'tv' : 'movie';
 
     try {
-        const url = `https://movie.douban.com/j/search_tags?type=${type}&source=index`;
-
-        const response = await fetch(url, {
-            headers: {
-                'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36',
-                'Referer': 'https://movie.douban.com/',
-            },
-            next: { revalidate: 86400 }, // Cache tags for 24 hours
-        });
-
-        if (!response.ok) {
-            throw new Error(`Douban API returned ${response.status}`);
+        const data = await fetchDoubanJson('search_tags', { type, source: 'index' });
+        if (!Array.isArray(data?.tags)) {
+            throw new Error('Invalid Douban tags');
         }
 
-        const data = await response.json();
-        return NextResponse.json(data);
+        return NextResponse.json(data, {
+            headers: { 'Vercel-CDN-Cache-Control': 'public, s-maxage=86400, stale-while-revalidate=86400' },
+        });
     } catch (error) {
         console.error('Douban Tags API error:', error);
         return NextResponse.json(
             { tags: [], error: 'Failed to fetch tags' },
-            { status: 500 }
+            { status: 502, headers: { 'Cache-Control': 'no-store' } },
         );
     }
 }

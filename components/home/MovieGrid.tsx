@@ -19,6 +19,7 @@ interface MovieGridProps {
   loading: boolean;
   hasMore: boolean;
   onMovieClick: (movie: DoubanMovie) => void;
+  onRetry?: () => void;
   prefetchRef: React.RefObject<HTMLDivElement | null>;
   loadMoreRef: React.RefObject<HTMLDivElement | null>;
 }
@@ -29,9 +30,10 @@ export function MovieGrid({
   hasMore,
   onMovieClick,
   prefetchRef,
-  loadMoreRef
+  loadMoreRef,
+  onRetry,
 }: MovieGridProps) {
-  if (movies.length === 0 && !loading) {
+  if (movies.length === 0 && !loading && !onRetry) {
     return <MovieGridEmpty />;
   }
 
@@ -57,7 +59,20 @@ export function MovieGrid({
       {hasMore && !loading && <div ref={loadMoreRef} className="h-20" />}
 
       {/* No More Content */}
-      {!hasMore && movies.length > 0 && <MovieGridNoMore />}
+      {!hasMore && movies.length > 0 && !onRetry && <MovieGridNoMore />}
+
+      {onRetry && (
+        <div className="flex flex-col items-center gap-3 py-12" role="status">
+          <p className="text-sm text-[var(--text-color-secondary)]">加载失败，请重试</p>
+          <button
+            type="button"
+            onClick={onRetry}
+            className="rounded-full bg-[var(--accent-color)] px-5 py-2 text-sm font-semibold text-white"
+          >
+            重试
+          </button>
+        </div>
+      )}
     </>
   );
 }

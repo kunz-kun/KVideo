@@ -20,13 +20,14 @@ const ensureDefaultTag = (tags: Tag[]) => {
 };
 
 export function useTagManager() {
-    const [contentType, setContentType] = useState<'movie' | 'tv'>(() => {
+    const [contentType, setContentTypeState] = useState<'movie' | 'tv'>(() => {
         if (typeof window === 'undefined') return 'movie';
         const saved = localStorage.getItem('kvideo_default_content_type');
         return saved === 'tv' ? 'tv' : 'movie';
     });
     const [selectedTag, setSelectedTag] = useState(DEFAULT_TAG.id);
-    const [tags, setTags] = useState<Tag[]>([]);
+    const [tags, setTags] = useState<Tag[]>([DEFAULT_TAG]);
+    const [reloadCount, setReloadCount] = useState(0);
     const [isLoadingTags, setIsLoadingTags] = useState(false);
     const [newTagInput, setNewTagInput] = useState('');
     const [showTagManager, setShowTagManager] = useState(false);
@@ -39,49 +40,60 @@ export function useTagManager() {
 
     const storageKey = `${STORAGE_KEY_PREFIX}${contentType}`;
 
-    // Load custom tags or fetch from Douban
+    const setContentType = (nextType: 'movie' | 'tv') => {
+        if (nextType === contentType) return;
+        setSelectedTag(DEFAULT_TAG.id);
+        setTags([DEFAULT_TAG]);
+        setIsLoadingTags(true);
+        setContentTypeState(nextType);
+    };
+
     useEffect(() => {
+        const controller = new AbortController();
+
         const loadTags = async () => {
             const saved = localStorage.getItem(storageKey);
             if (saved) {
                 try {
                     const parsedTags = JSON.parse(saved);
                     setTags(Array.isArray(parsedTags) ? ensureDefaultTag(parsedTags) : [DEFAULT_TAG]);
+                    setIsLoadingTags(false);
                     return;
-                } catch (e) {
-                    console.error('Failed to parse saved tags', e);
+                } catch (error) {
+                    console.error('Failed to parse saved tags', error);
                 }
             }
 
-            // If no saved tags, fetch from Douban
             setIsLoadingTags(true);
             try {
-                const response = await fetch(`/api/douban/tags?type=${contentType}`);
-                const data = await response.json();
-                if (data.tags && Array.isArray(data.tags)) {
-                    const mappedTags = data.tags.map((label: string) => ({
-                        id: label === '热门' ? 'popular' : `tag_${label}`,
-                        label,
-                        value: label,
-                    }));
+                const response = await fetch(`/api/douban/tags?type=${contentType}`, {
+                    signal: controller.signal,
+                });
+                if (!response.ok) throw new Error(`Failed to fetch tags: ${response.status}`);
 
-                    setTags(ensureDefaultTag(mappedTags));
-                    // Also save to localStorage to avoid repeated fetches if desired
-                    // Actually, let's just keep them in memory for now unless they customize
-                } else {
-                    setTags([DEFAULT_TAG]);
-                }
+                const { tags: labels } = await response.json();
+                if (controller.signal.aborted || localStorage.getItem(storageKey) !== saved) return;
+                if (!Array.isArray(labels)) throw new Error('Invalid Douban tags');
+
+                const mappedTags = labels.map((label: string) => ({
+                    id: label === '热门' ? 'popular' : `tag_${label}`,
+                    label,
+                    value: label,
+                }));
+                setTags(ensureDefaultTag(mappedTags));
             } catch (error) {
-                console.error('Fetch tags error:', error);
-                setTags([DEFAULT_TAG]);
+                if (!controller.signal.aborted) {
+                    console.error('Fetch tags error:', error);
+                    if (localStorage.getItem(storageKey) === saved) setTags([DEFAULT_TAG]);
+                }
             } finally {
-                setIsLoadingTags(false);
+                if (!controller.signal.aborted) setIsLoadingTags(false);
             }
         };
 
-        loadTags();
-        setSelectedTag(DEFAULT_TAG.id);
-    }, [contentType, storageKey]);
+        void loadTags();
+        return () => controller.abort();
+    }, [contentType, storageKey, reloadCount]);
 
     const saveTags = (newTags: Tag[]) => {
         setTags(newTags);
@@ -109,30 +121,13 @@ export function useTagManager() {
         }
     };
 
-    const handleRestoreDefaults = async () => {
+    const handleRestoreDefaults = () => {
         localStorage.removeItem(storageKey);
-        // Refresh by re-fetching
-        setIsLoadingTags(true);
-        try {
-            const response = await fetch(`/api/douban/tags?type=${contentType}`);
-            const data = await response.json();
-            if (data.tags && Array.isArray(data.tags)) {
-                const mappedTags = data.tags.map((label: string) => ({
-                    id: label === '热门' ? 'popular' : `tag_${label}`,
-                    label,
-                    value: label,
-                }));
-                setTags(ensureDefaultTag(mappedTags));
-            } else {
-                setTags([DEFAULT_TAG]);
-            }
-        } catch {
-            setTags([DEFAULT_TAG]);
-        } finally {
-            setIsLoadingTags(false);
-        }
+        setTags([DEFAULT_TAG]);
         setSelectedTag(DEFAULT_TAG.id);
+        setIsLoadingTags(true);
         setShowTagManager(false);
+        setReloadCount(count => count + 1);
     };
 
     const handleDragEnd = (event: DragEndEvent) => {
