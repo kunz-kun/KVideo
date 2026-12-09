@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useInfiniteScroll } from '@/lib/hooks/useInfiniteScroll';
 
 interface DoubanMovie {
@@ -11,59 +11,73 @@ interface DoubanMovie {
 
 const PAGE_LIMIT = 20;
 
-export function usePopularMovies(selectedTag: string, tags: any[], contentType: 'movie' | 'tv' = 'movie') {
+export function usePopularMovies(tag: string, contentType: 'movie' | 'tv') {
     const [movies, setMovies] = useState<DoubanMovie[]>([]);
-    const [loading, setLoading] = useState(false);
+    const [loading, setLoading] = useState(true);
     const [hasMore, setHasMore] = useState(true);
-    const [page, setPage] = useState(0);
+    const [page, setPage] = useState(-1);
+    const [loadFailed, setLoadFailed] = useState(false);
+    const activeRequest = useRef<AbortController | null>(null);
 
-    const loadMovies = useCallback(async (tag: string, pageStart: number, append = false) => {
-        if (loading) return;
+    const loadPage = useCallback(async (nextPage: number) => {
+        if (activeRequest.current) return;
 
+        const controller = new AbortController();
+        activeRequest.current = controller;
         setLoading(true);
+        setLoadFailed(false);
+
         try {
-            const tagValue = tags.find(t => t.id === tag)?.value || '热门';
-            const response = await fetch(
-                `/api/douban/recommend?type=${contentType}&tag=${encodeURIComponent(tagValue)}&page_limit=${PAGE_LIMIT}&page_start=${pageStart}`
-            );
+            const params = new URLSearchParams({
+                type: contentType,
+                tag,
+                page_limit: String(PAGE_LIMIT),
+                page_start: String(nextPage * PAGE_LIMIT),
+            });
+            const response = await fetch(`/api/douban/recommend?${params}`, {
+                signal: controller.signal,
+            });
+            if (!response.ok) throw new Error(`Failed to fetch recommendations: ${response.status}`);
 
-            if (!response.ok) throw new Error('Failed to fetch');
+            const { subjects } = await response.json();
+            if (!Array.isArray(subjects)) throw new Error('Invalid recommendations');
+            if (controller.signal.aborted) return;
 
-            const data = await response.json();
-            const newMovies = data.subjects || [];
-
-            setMovies(prev => append ? [...prev, ...newMovies] : newMovies);
-            setHasMore(newMovies.length === PAGE_LIMIT);
-        } catch (error) {
-            console.error('Failed to load movies:', error);
-            setHasMore(false);
+            setMovies(previous => nextPage === 0 ? subjects : [...previous, ...subjects]);
+            setHasMore(subjects.length === PAGE_LIMIT);
+            setPage(nextPage);
+        } catch {
+            if (!controller.signal.aborted) setLoadFailed(true);
         } finally {
-            setLoading(false);
+            if (activeRequest.current === controller) {
+                activeRequest.current = null;
+                setLoading(false);
+            }
         }
-    }, [loading, tags, contentType]);
+    }, [tag, contentType]);
 
     useEffect(() => {
-        setPage(0);
-        setMovies([]);
-        setHasMore(true);
-        loadMovies(selectedTag, 0, false);
-    }, [selectedTag, contentType]); // eslint-disable-line react-hooks/exhaustive-deps
+        void loadPage(0);
+        return () => {
+            activeRequest.current?.abort();
+            activeRequest.current = null;
+        };
+    }, [loadPage]);
 
+    const canLoadMore = hasMore && !loadFailed;
     const { prefetchRef, loadMoreRef } = useInfiniteScroll({
-        hasMore,
+        hasMore: canLoadMore,
         loading,
         page,
-        onLoadMore: (nextPage) => {
-            setPage(nextPage);
-            loadMovies(selectedTag, nextPage * PAGE_LIMIT, true);
-        },
+        onLoadMore: loadPage,
     });
 
     return {
         movies,
         loading,
-        hasMore,
+        hasMore: canLoadMore,
         prefetchRef,
         loadMoreRef,
+        retry: loadFailed ? () => void loadPage(page + 1) : undefined,
     };
 }
