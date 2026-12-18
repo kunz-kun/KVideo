@@ -4,7 +4,7 @@ import { getVideoAccessStorage } from '@/lib/server/video-access-runtime';
 import { canReadVideoAccessLog, normalizeIp } from '@/lib/server/video-access-log';
 import { clearVideoAccessRecords } from '@/lib/server/video-access-clear';
 
-export const runtime = 'edge';
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function DELETE(request: NextRequest) {

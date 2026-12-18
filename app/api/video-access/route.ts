@@ -5,7 +5,7 @@ import { getVideoAccessStorage } from '@/lib/server/video-access-runtime';
 import { getRuntimeEnvValue } from '@/lib/server/runtime-env';
 import { parseVideoAccessInput, readCloudflareIp } from '@/lib/server/video-access-log';
 
-export const runtime = 'edge';
+export const runtime = 'nodejs';
 
 export async function POST(request: NextRequest) {
   const respond = (error: string, status: number) => NextResponse.json({ error }, { status, headers: { 'Cache-Control': 'no-store' } });
