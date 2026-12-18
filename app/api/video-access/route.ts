@@ -3,7 +3,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getPublicAuthConfig, getServerSession } from '@/lib/server/auth';
 import { getVideoAccessStorage } from '@/lib/server/video-access-runtime';
 import { getRuntimeEnvValue } from '@/lib/server/runtime-env';
-import { parseVideoAccessInput, readCloudflareIp } from '@/lib/server/video-access-log';
+import { parseVideoAccessInput, readCloudflareIp, readEdgeOneIp } from '@/lib/server/video-access-log';
+import { isEdgeOneDeployment } from '@/lib/config/deployment';
 
 export const runtime = 'nodejs';
 
@@ -19,9 +20,10 @@ export async function POST(request: NextRequest) {
     if (!storage) return respond('Video access storage is not configured', 503);
     const config = await getPublicAuthConfig();
     if (config.hasAuth && !await getServerSession(request)) return respond('Authentication required', 401);
-    // Trust CF headers only inside the Cloudflare request runtime, never a public Node origin.
-    if (!getOptionalRequestContext()) return respond('Cloudflare runtime required for visitor IP', 503);
-    const ip = readCloudflareIp(request.headers);
+    // Only trust provider headers on their corresponding managed deployment.
+    const ip = isEdgeOneDeployment()
+      ? readEdgeOneIp(request.headers)
+      : getOptionalRequestContext() ? readCloudflareIp(request.headers) : null;
     if (!ip) return respond('Visitor IP unavailable', 503);
     const text = await request.text();
     if (new TextEncoder().encode(text).length > 4096) return respond('Request too large', 413);

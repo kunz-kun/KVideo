@@ -41,6 +41,11 @@ export function readCloudflareIp(headers: Headers): string | null {
   return normalizeIp(headers.get('cf-connecting-ipv6')) || normalizeIp(headers.get('cf-connecting-ip'));
 }
 
+// Only use this header on the EdgeOne-managed deployment.
+export function readEdgeOneIp(headers: Headers): string | null {
+  return normalizeIp(headers.get('eo-connecting-ip'));
+}
+
 export function parseVideoAccessInput(body: unknown): VideoAccessInput | null {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
   const input = body as Record<string, unknown>;

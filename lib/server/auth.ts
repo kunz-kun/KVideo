@@ -92,6 +92,12 @@ function getEffectiveAdminPassword(): string {
     getRuntimeEnvValue('ACCESS_PASSWORD', ACCESS_PASSWORD);
 }
 
+function getSeparateAccessPassword(): string {
+  const admin = getRuntimeEnvValue('ADMIN_PASSWORD', ADMIN_PASSWORD);
+  const access = getRuntimeEnvValue('ACCESS_PASSWORD', ACCESS_PASSWORD);
+  return admin && access && admin !== access ? access : '';
+}
+
 export class ManagedAuthStorageError extends Error {
   constructor(operation: 'read' | 'write', cause?: unknown) {
     super(`Managed auth storage ${operation} failed`, { cause });
@@ -173,6 +179,13 @@ function getBootstrapSeeds(): SeedAccountInput[] {
       role: 'super_admin',
       customPermissions: [],
     });
+  }
+
+  const accessPassword = getSeparateAccessPassword();
+  if (accessPassword) {
+    const username = ensureUniqueUsername('access', usernames, '用户');
+    usernames.add(username);
+    seeds.push({ username, password: accessPassword, name: '用户', role: 'viewer', customPermissions: [] });
   }
 
   for (const account of parseBootstrapAccounts(ACCOUNTS)) {
@@ -264,7 +277,8 @@ function resolveSessionSecret(loginMode: LoginMode): string | null {
   }
 
   if (loginMode === 'legacy_password' && isLegacyAuthConfigured()) {
-    return `legacy:${getEffectiveAdminPassword()}:${ACCOUNTS}:${PREMIUM_PASSWORD}`;
+    const access = getSeparateAccessPassword();
+    return `legacy:${getEffectiveAdminPassword()}:${ACCOUNTS}:${PREMIUM_PASSWORD}${access ? `:${access}` : ''}`;
   }
 
   return null;
@@ -401,6 +415,19 @@ async function authenticateLegacyLogin(password: string): Promise<ServerAuthSess
       username: 'admin',
       name: '超级管理员',
       role: 'super_admin',
+      customPermissions: [],
+      mode: 'legacy',
+      iat: Date.now(),
+    };
+  }
+
+  if (password === getSeparateAccessPassword()) {
+    return {
+      accountId: 'legacy-access',
+      profileId: await generateLegacyProfileId(password),
+      username: 'access',
+      name: '用户',
+      role: 'viewer',
       customPermissions: [],
       mode: 'legacy',
       iat: Date.now(),
@@ -551,6 +578,19 @@ export async function listAccountInfo(): Promise<AccountInfo[]> {
       username: 'admin',
       name: '超级管理员',
       role: 'super_admin',
+      customPermissions: [],
+      createdAt: 0,
+      updatedAt: 0,
+    });
+    index += 1;
+  }
+
+  if (getSeparateAccessPassword()) {
+    legacyAccounts.push({
+      id: 'legacy-access',
+      username: 'access',
+      name: '用户',
+      role: 'viewer',
       customPermissions: [],
       createdAt: 0,
       updatedAt: 0,

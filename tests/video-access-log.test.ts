@@ -4,7 +4,7 @@ import type { Redis } from '@upstash/redis/cloudflare';
 import type { AccountInfo, ServerAuthSession } from '@/lib/server/auth';
 import {
   canReadVideoAccessLog, LOG_RETENTION_MS, normalizeIp, parseVideoAccessInput,
-  readCloudflareIp, queryVideoAccessLog, clearVideoAccessLog, type VideoAccessRecord,
+  readCloudflareIp, readEdgeOneIp, queryVideoAccessLog, clearVideoAccessLog, type VideoAccessRecord,
 } from '@/lib/server/video-access-log';
 
 const now = Date.now();
@@ -52,6 +52,12 @@ test('IP extraction uses CF IPv6/IPv4 and ignores forwarded/browser-supplied val
   assert.equal(normalizeIp('::zz'), null);
   assert.equal(normalizeIp('::1]/#'), null);
   assert.equal(normalizeIp('01.2.3.4'), null);
+});
+
+test('EdgeOne IP extraction accepts only a single valid provider address', () => {
+  assert.equal(readEdgeOneIp(new Headers({ 'eo-connecting-ip': '2001:db8::1' })), '2001:db8::1');
+  assert.equal(readEdgeOneIp(new Headers({ 'x-forwarded-for': '192.0.2.1' })), null);
+  assert.equal(readEdgeOneIp(new Headers({ 'eo-connecting-ip': '192.0.2.1, 192.0.2.2' })), null);
 });
 
 test('queries apply exact IP and title filters before pagination, including canonical IPv6', async () => {
