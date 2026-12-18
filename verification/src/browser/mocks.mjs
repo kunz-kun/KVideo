@@ -46,8 +46,11 @@ async function handleFixture(route, url, ctx) {
 }
 
 function exactResponse(pathname, request, ctx) {
+  const authConfig = {
+    hasAuth: false, persistSession: true, loginMode: 'none', subscriptionSources: '', iptvSources: '', mergeSources: '',
+  };
   const fixed = {
-    '/api/auth/session': { authenticated: false, session: null },
+    '/api/auth/session': { ...authConfig, authenticated: false, session: null },
     '/api/config': { subscriptionSources: '' },
     '/api/app-update': releaseBody(ctx),
     '/api/detail': detailBody(),
@@ -61,9 +64,7 @@ function exactResponse(pathname, request, ctx) {
     '/api/douban/tags': { tags: ['热门', '剧情'] },
     '/api/danmaku': [],
   };
-  if (pathname === '/api/auth' && request.method() === 'GET') return {
-    hasAuth: false, persistSession: true, loginMode: 'none', subscriptionSources: '', iptvSources: '', mergeSources: '',
-  };
+  if (pathname === '/api/auth' && request.method() === 'GET') return authConfig;
   return Object.hasOwn(fixed, pathname) ? fixed[pathname] : undefined;
 }
 

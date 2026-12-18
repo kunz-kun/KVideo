@@ -3,9 +3,10 @@
 import { useCallback } from 'react';
 import { sortVideos } from '@/lib/utils/sort';
 import type { SortOption } from '@/lib/store/settings-store';
-import type { Video, SourceBadge } from '@/lib/types';
+import type { Video, VideoSource, SourceBadge } from '@/lib/types';
 import { useSearchState } from './useSearchState';
 import { useSearchAction } from './useSearchAction';
+import type { SearchCache, SearchPagination } from './useSearchCache';
 
 interface ParallelSearchResult {
   loading: boolean;
@@ -18,15 +19,16 @@ interface ParallelSearchResult {
   performSearch: (query: string, sources?: any[], sortBy?: SortOption) => Promise<void>;
   resetSearch: () => void;
   cancelSearch: () => void;
-  loadCachedResults: (results: Video[], sources: any[]) => void;
+  loadCachedResults: (cache: SearchCache, sources: VideoSource[], sortBy: SortOption) => void;
   applySorting: (sortBy: SortOption) => void;
   loadMore: () => Promise<void>;
   hasMore: boolean;
   loadingMore: boolean;
+  loadMoreFailed: boolean;
 }
 
 export function useParallelSearch(
-  onCacheUpdate: (query: string, results: any[], sources: any[]) => void,
+  onCacheUpdate: (query: string, results: Video[], sources: SourceBadge[], pagination: SearchPagination) => void,
   onUrlUpdate: (query: string) => void
 ): ParallelSearchResult {
   const state = useSearchState();
@@ -41,13 +43,16 @@ export function useParallelSearch(
     currentPage,
     maxPageCount,
     loadingMore,
+    loadMoreFailed,
     setResults,
     setAvailableSources,
     setTotalVideosFound,
+    setCurrentPage,
+    setMaxPageCount,
     resetState,
   } = state;
 
-  const { performSearch, loadMore: loadMoreAction, cancelSearch } = useSearchAction({
+  const { performSearch, loadMore: loadMoreAction, cancelSearch, preparePagination } = useSearchAction({
     state,
     onCacheUpdate,
     onUrlUpdate,
@@ -66,11 +71,16 @@ export function useParallelSearch(
   /**
    * Load cached results
    */
-  const loadCachedResults = useCallback((cachedResults: Video[], cachedSources: any[]) => {
-    setResults(cachedResults);
-    setAvailableSources(cachedSources);
-    setTotalVideosFound(cachedResults.length);
-  }, [setResults, setAvailableSources, setTotalVideosFound]);
+  const loadCachedResults = useCallback((cache: SearchCache, sources: VideoSource[], sortBy: SortOption) => {
+    setResults(cache.results);
+    setAvailableSources(cache.availableSources);
+    setTotalVideosFound(cache.results.length);
+    if (cache.pagination && sources.length > 0) {
+      preparePagination(cache.query, sources, sortBy);
+      setCurrentPage(cache.pagination.page);
+      setMaxPageCount(cache.pagination.maxPageCount);
+    }
+  }, [preparePagination, setResults, setAvailableSources, setTotalVideosFound, setCurrentPage, setMaxPageCount]);
 
   /**
    * Apply sorting to current results
@@ -95,6 +105,7 @@ export function useParallelSearch(
     loadMore: loadMoreAction,
     hasMore,
     loadingMore,
+    loadMoreFailed,
   };
 }
 

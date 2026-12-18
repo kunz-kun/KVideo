@@ -314,12 +314,12 @@ async function signSession(session: ServerAuthSession, loginMode: LoginMode): Pr
   );
 }
 
-export async function getServerSession(request: NextRequest): Promise<ServerAuthSession | null> {
+export async function getServerSession(request: NextRequest, config?: PublicAuthConfig): Promise<ServerAuthSession | null> {
   const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
   if (!token) return null;
 
-  const config = await getPublicAuthConfig();
-  const secret = resolveSessionSecret(config.loginMode);
+  const { loginMode } = config ?? await getPublicAuthConfig();
+  const secret = resolveSessionSecret(loginMode);
   if (!secret) return null;
 
   const payload = await verifySessionToken(token, secret);
@@ -504,14 +504,14 @@ export async function createLoginResponse(
 }
 
 export async function createSessionStatusResponse(request: NextRequest): Promise<NextResponse> {
-  const session = await getServerSession(request);
   const config = await getPublicAuthConfig();
+  const session = await getServerSession(request, config);
 
   return NextResponse.json({
     authenticated: !!session,
     session: session ? toPublicSession(session) : null,
     ...config,
-  });
+  }, { headers: { 'Cache-Control': 'private, no-store' } });
 }
 
 export function logoutResponse(request?: SessionCookieProtocolRequest): NextResponse {

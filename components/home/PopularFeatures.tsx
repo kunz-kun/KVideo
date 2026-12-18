@@ -41,9 +41,11 @@ export function PopularFeatures({ onSearch }: PopularFeaturesProps) {
     handleAddTag,
     handleDeleteTag,
     handleRestoreDefaults,
-    handleDragEnd,
+    handleReorderTags,
     isLoadingTags,
   } = useTagManager();
+
+  const [recommendations, setRecommendations] = useState<'idle' | 'selected' | 'visited'>('idle');
 
   const {
     movies: recommendMovies,
@@ -52,11 +54,9 @@ export function PopularFeatures({ onSearch }: PopularFeaturesProps) {
     hasHistory,
     prefetchRef: recommendPrefetchRef,
     loadMoreRef: recommendLoadMoreRef,
-  } = usePersonalizedRecommendations(false);
+  } = usePersonalizedRecommendations(false, recommendations !== 'idle');
 
-  const [isRecommendSelected, setIsRecommendSelected] = useState(false);
-
-  const effectiveRecommendSelected = hasHistory && isRecommendSelected;
+  const effectiveRecommendSelected = hasHistory && recommendations === 'selected';
   const isTagManagementMode = showTagManager;
 
   const tagValue = tags.find(tag => tag.id === selectedTag)?.value || '热门';
@@ -68,7 +68,7 @@ export function PopularFeatures({ onSearch }: PopularFeaturesProps) {
   };
 
   const handleRecommendSelect = () => {
-    setIsRecommendSelected(true);
+    setRecommendations('selected');
   };
 
   const handleRegularTagSelect = (tagId: string) => {
@@ -76,7 +76,7 @@ export function PopularFeatures({ onSearch }: PopularFeaturesProps) {
       window.location.href = '/premium';
       return;
     }
-    setIsRecommendSelected(false);
+    setRecommendations(previous => previous === 'selected' ? 'visited' : previous);
     setSelectedTag(tagId);
   };
 
@@ -124,7 +124,7 @@ export function PopularFeatures({ onSearch }: PopularFeaturesProps) {
         onRestoreDefaults={handleRestoreDefaults}
         onNewTagInputChange={setNewTagInput}
         onAddTag={handleAddTag}
-        onDragEnd={handleDragEnd}
+        onReorderTags={handleReorderTags}
         onJustAddedTagHandled={() => setJustAddedTag(false)}
         isLoadingTags={isLoadingTags}
         recommendTag={hasHistory ? {

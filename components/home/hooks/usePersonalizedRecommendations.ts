@@ -41,7 +41,7 @@ const CACHE_DURATION = 30 * 60 * 1000; // 30 minutes
 const ITEMS_PER_PAGE = 18; // How many to fetch per query per page
 const MAX_ROUNDS = 8; // Max times to regenerate queries before giving up
 
-export function usePersonalizedRecommendations(isPremium = false) {
+export function usePersonalizedRecommendations(isPremium = false, enabled = true) {
   const normalHistory = useHistoryStore();
   const premiumHistory = usePremiumHistoryStore();
   const { viewingHistory } = isPremium ? premiumHistory : normalHistory;
@@ -95,7 +95,7 @@ export function usePersonalizedRecommendations(isPremium = false) {
 
   // Initial load
   useEffect(() => {
-    if (viewingHistory.length < 2) {
+    if (!enabled || viewingHistory.length < 2) {
       setMovies([]);
       setHasMore(false);
       return;
@@ -155,7 +155,7 @@ export function usePersonalizedRecommendations(isPremium = false) {
     });
 
     return () => { cancelled = true; };
-  }, [viewingHistory.length, fetchPage]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [enabled, viewingHistory.length, fetchPage]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Load more via infinite scroll
   const handleLoadMore = useCallback(async (nextPage: number) => {

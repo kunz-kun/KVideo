@@ -14,7 +14,7 @@ export async function GET(request: NextRequest) {
     if (error instanceof ManagedAuthStorageError) {
       return Response.json(
         { authenticated: false, error: 'Managed authentication storage is unavailable' },
-        { status: 503 },
+        { status: 503, headers: { 'Cache-Control': 'private, no-store' } },
       );
     }
     throw error;

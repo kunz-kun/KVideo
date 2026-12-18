@@ -8,6 +8,7 @@ import { useSourceBadges } from '@/lib/hooks/useSourceBadges';
 import { useTypeBadges } from '@/lib/hooks/useTypeBadges';
 import { useLanguageBadges } from '@/lib/hooks/useLanguageBadges';
 import { Video, SourceBadge } from '@/lib/types';
+import { Button } from '@/components/ui/Button';
 
 interface SearchResultsProps {
     results: Video[];
@@ -15,6 +16,10 @@ interface SearchResultsProps {
     loading: boolean;
     isPremium?: boolean;
     latencies?: Record<string, number>;
+    hasMore: boolean;
+    loadingMore: boolean;
+    loadMoreFailed: boolean;
+    onLoadMore: () => void;
 }
 
 export function SearchResults({
@@ -23,6 +28,10 @@ export function SearchResults({
     loading,
     isPremium = false,
     latencies = {},
+    hasMore,
+    loadingMore,
+    loadMoreFailed,
+    onLoadMore,
 }: SearchResultsProps) {
     // Source badges hook - filters by video source
     const {
@@ -49,7 +58,7 @@ export function SearchResults({
         toggleLang,
     } = useLanguageBadges(typeFilteredVideos);
 
-    if (results.length === 0 && !loading) return null;
+    if (results.length === 0 && (loading || !hasMore)) return null;
 
     return (
         <div className="animate-fade-in">
@@ -95,6 +104,14 @@ export function SearchResults({
                 isPremium={isPremium}
                 latencies={latencies}
             />
+            {!loading && hasMore && (
+                <div className="mt-6 flex flex-col items-center gap-2">
+                    {loadMoreFailed && <p role="status" className="text-sm">加载失败，请重试</p>}
+                    <Button type="button" disabled={loadingMore} onClick={onLoadMore}>
+                        {loadingMore ? '加载中…' : '加载更多'}
+                    </Button>
+                </div>
+            )}
         </div>
     );
 }

@@ -1,7 +1,5 @@
-import { useState, useEffect, useCallback } from 'react';
-import { Tag } from '@/components/home/SortableTag';
-import { DragEndEvent } from '@dnd-kit/core';
-import { arrayMove } from '@dnd-kit/sortable';
+import { useState, useEffect } from 'react';
+import type { Tag } from '@/components/home/TagList';
 import { PREMIUM_STORAGE_KEY } from '@/lib/constants/premium-tags';
 
 export function usePremiumTagManager() {
@@ -129,18 +127,6 @@ export function usePremiumTagManager() {
         }
     };
 
-    const handleDragEnd = (event: DragEndEvent) => {
-        const { active, over } = event;
-
-        if (over && active.id !== over.id) {
-            setTags((items) => {
-                const oldIndex = items.findIndex((item) => item.id === active.id);
-                const newIndex = items.findIndex((item) => item.id === over.id);
-                return arrayMove(items, oldIndex, newIndex);
-            });
-        }
-    };
-
     return {
         tags,
         selectedTag,
@@ -155,6 +141,6 @@ export function usePremiumTagManager() {
         handleAddTag,
         handleDeleteTag,
         handleRestoreDefaults,
-        handleDragEnd,
+        handleReorderTags: setTags,
     };
 }

@@ -19,19 +19,24 @@ test('Douban image candidates preserve the path and try reachable mirrors', () =
   ]);
 });
 
-test('non-Douban and malformed URLs are attempted only once', () => {
-  assert.deepEqual(buildDoubanImageCandidates('https://example.com/poster.jpg'), [
-    'https://example.com/poster.jpg',
-  ]);
-  assert.deepEqual(buildDoubanImageCandidates('not a url'), ['not a url']);
+test('image proxy rejects URLs outside the supported Douban HTTPS mirrors', async context => {
+  const fetchMock = context.mock.method(globalThis, 'fetch', async () => new Response());
+  for (const url of ['https://example.com/poster.jpg', 'not a url', 'http://img1.doubanio.com/poster.jpg']) {
+    assert.deepEqual(buildDoubanImageCandidates(url), []);
+    const response = await GET(new Request(`https://kvideo.test/api/douban/image?url=${encodeURIComponent(url)}`));
+    assert.equal(response.status, 400);
+  }
+  assert.equal(fetchMock.mock.callCount(), 0);
 });
 
 test('image proxy falls back after a mirror network failure', async (context) => {
   const requested: string[] = [];
 
-  context.mock.method(globalThis, 'fetch', async (input: string | URL | Request) => {
+  context.mock.method(globalThis, 'fetch', async (input: string | URL | Request, options?: RequestInit) => {
     const url = input.toString();
     requested.push(url);
+    assert.ok(options?.signal);
+    assert.equal(options?.redirect, 'manual');
 
     if (url.includes('img1.doubanio.com')) {
       throw new TypeError('fetch failed');

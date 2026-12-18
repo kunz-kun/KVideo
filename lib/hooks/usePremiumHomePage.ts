@@ -10,7 +10,7 @@ export function usePremiumHomePage() {
     const { syncing: syncingSources, error: sourceError, refresh: refreshSources } = useSubscriptionSync();
     const router = useRouter();
     const searchParams = useSearchParams();
-    const { loadFromCache, saveToCache } = useSearchCache();
+    const { saveToCache } = useSearchCache(true);
     const hasLoadedCache = useRef(false);
     const hasSearchedWithSourcesRef = useRef(false);
 
@@ -36,11 +36,11 @@ export function usePremiumHomePage() {
         performSearch,
         resetSearch,
         cancelSearch,
-        loadCachedResults,
         applySorting,
         loadMore,
         hasMore,
         loadingMore,
+        loadMoreFailed,
     } = useParallelSearch(
         saveToCache,
         onUrlUpdate
@@ -152,5 +152,6 @@ export function usePremiumHomePage() {
         loadMore,
         hasMore,
         loadingMore,
+        loadMoreFailed,
     };
 }

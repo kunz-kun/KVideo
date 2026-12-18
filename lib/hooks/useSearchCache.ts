@@ -1,10 +1,16 @@
-import { useRef, useCallback } from 'react';
+import { useCallback } from 'react';
 
-interface SearchCache {
+export interface SearchPagination {
+  page: number;
+  maxPageCount: number;
+}
+
+export interface SearchCache {
   query: string;
   results: any[];
   availableSources: any[];
   timestamp: number;
+  pagination?: SearchPagination;
 }
 
 const CACHE_KEY = 'kvideo_search_cache';
@@ -28,7 +34,8 @@ const stripVideoData = (results: any[]) => {
   });
 };
 
-export function useSearchCache() {
+export function useSearchCache(isPremium = false) {
+  const cacheKey = isPremium ? `${CACHE_KEY}_premium` : CACHE_KEY;
   /**
    * Strip unnecessary large fields before caching to save LocalStorage space
    */
@@ -37,7 +44,8 @@ export function useSearchCache() {
   const saveToCache = useCallback((
     query: string,
     results: any[],
-    sources: any[]
+    sources: any[],
+    pagination: SearchPagination,
   ) => {
     try {
       const strippedResults = stripVideoData(results);
@@ -47,16 +55,17 @@ export function useSearchCache() {
         results: strippedResults,
         availableSources: sources,
         timestamp: Date.now(),
+        pagination,
       };
 
-      localStorage.setItem(CACHE_KEY, JSON.stringify(cache));
+      localStorage.setItem(cacheKey, JSON.stringify(cache));
       console.log(`[Cache] Successfully saved ${strippedResults.length} results for query: "${query}"`);
 
     } catch (error) {
       if (error instanceof Error && error.name === 'QuotaExceededError') {
         console.warn('[Cache] LocalStorage quota exceeded. Clearing cache and trying again with fewer results.');
         try {
-          localStorage.removeItem(CACHE_KEY);
+          localStorage.removeItem(cacheKey);
           // Try saving only top 100 results if quota exceeded
           const reducedResults = results.slice(0, 100).map(({ vod_content, vod_actor, vod_director, ...rest }: any) => rest);
           const reducedCache = {
@@ -64,8 +73,9 @@ export function useSearchCache() {
             results: reducedResults,
             availableSources: sources,
             timestamp: Date.now(),
+            pagination,
           };
-          localStorage.setItem(CACHE_KEY, JSON.stringify(reducedCache));
+          localStorage.setItem(cacheKey, JSON.stringify(reducedCache));
         } catch (innerError) {
           console.error('[Cache] Failed to save even reduced cache:', innerError);
         }
@@ -73,18 +83,18 @@ export function useSearchCache() {
         console.error('[Cache] Failed to save search results to LocalStorage:', error);
       }
     }
-  }, []);
+  }, [cacheKey]);
 
   const loadFromCache = useCallback((): SearchCache | null => {
     try {
-      const cached = localStorage.getItem(CACHE_KEY);
+      const cached = localStorage.getItem(cacheKey);
       if (!cached) return null;
 
       const cache: SearchCache = JSON.parse(cached);
 
       // Check if cache is still valid
       if (Date.now() - cache.timestamp > CACHE_DURATION) {
-        localStorage.removeItem(CACHE_KEY);
+        localStorage.removeItem(cacheKey);
         return null;
       }
 
@@ -93,7 +103,7 @@ export function useSearchCache() {
       console.error('[Cache] Failed to load search results from LocalStorage:', error);
       return null;
     }
-  }, []);
+  }, [cacheKey]);
 
   return {
     saveToCache,
