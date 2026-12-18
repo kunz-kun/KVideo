@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
-import { buildDoubanImageCandidates } from '@/lib/server/douban-image';
+import { buildDoubanImageCandidates, parseDoubanImageUrl } from '@/lib/server/douban-image';
 
-export const runtime = 'edge';
+export const runtime = 'nodejs';
+export const preferredRegion = 'iad1';
 
 const TOTAL_TIMEOUT_MS = 12_000;
 const MIRROR_TIMEOUT_MS = 5_500;
@@ -12,6 +13,18 @@ const REQUEST_HEADERS = {
     Accept: 'image/jpeg,image/png,image/gif,*/*;q=0.8',
     Referer: 'https://movie.douban.com/',
 };
+
+async function fetchPoster(url: string, signal: AbortSignal): Promise<Response> {
+    const options = { headers: REQUEST_HEADERS, redirect: 'manual', signal } as const;
+    const response = await fetch(url, options);
+    if (response.status < 300 || response.status >= 400) return response;
+
+    const location = response.headers.get('location');
+    await response.body?.cancel();
+    const target = location && parseDoubanImageUrl(new URL(location, url).toString());
+    if (!target) throw new Error('Invalid Douban image redirect');
+    return fetch(target.toString(), options);
+}
 
 export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
@@ -33,11 +46,7 @@ export async function GET(request: Request) {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), Math.min(remaining, MIRROR_TIMEOUT_MS));
         try {
-            const imageResponse = await fetch(candidate, {
-                headers: REQUEST_HEADERS,
-                redirect: 'error',
-                signal: controller.signal,
-            });
+            const imageResponse = await fetchPoster(candidate, controller.signal);
             const contentType = imageResponse.headers.get('content-type') || '';
             if (!imageResponse.ok || !imageResponse.body ||
                 !/^image\/(jpeg|png|gif|webp|avif)(?:;|$)/i.test(contentType)) {

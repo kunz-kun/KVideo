@@ -7,7 +7,7 @@ const DOUBAN_IMAGE_HOSTS = [
   'img2.doubanio.com',
 ];
 
-export function buildDoubanImageCandidates(rawUrl: string): string[] {
+export function parseDoubanImageUrl(rawUrl: string): URL | null {
   try {
     const parsed = new URL(rawUrl);
     if (
@@ -16,18 +16,24 @@ export function buildDoubanImageCandidates(rawUrl: string): string[] {
       parsed.password ||
       !/^img\d+\.doubanio\.com$/.test(parsed.hostname)
     ) {
-      return [];
+      return null;
     }
-
-    const candidates = [parsed.toString()];
-    for (const host of DOUBAN_IMAGE_HOSTS) {
-      if (host === parsed.hostname) continue;
-      const alternate = new URL(parsed.toString());
-      alternate.hostname = host;
-      candidates.push(alternate.toString());
-    }
-    return candidates;
+    return parsed;
   } catch {
-    return [];
+    return null;
   }
+}
+
+export function buildDoubanImageCandidates(rawUrl: string): string[] {
+  const parsed = parseDoubanImageUrl(rawUrl);
+  if (!parsed) return [];
+
+  const candidates = [parsed.toString()];
+  for (const host of DOUBAN_IMAGE_HOSTS) {
+    if (host === parsed.hostname) continue;
+    const alternate = new URL(parsed.toString());
+    alternate.hostname = host;
+    candidates.push(alternate.toString());
+  }
+  return candidates;
 }

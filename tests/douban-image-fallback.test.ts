@@ -34,7 +34,7 @@ test('image proxy falls back after a mirror network failure', async (context) =>
     const url = input.toString();
     requested.push(url);
     assert.ok(options?.signal);
-    assert.equal(options?.redirect, 'error');
+    assert.equal(options?.redirect, 'manual');
 
     if (url.includes('img1.doubanio.com')) {
       throw new TypeError('fetch failed');
