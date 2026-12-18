@@ -11,6 +11,7 @@ import type { VideoSource } from '@/lib/types';
 import type { VideoResolutionInfo } from '@/components/player/hooks/useVideoResolution';
 import { useResolutionProbe } from '@/lib/hooks/useResolutionProbe';
 import { setCachedResolution } from '@/lib/player/resolution-cache';
+import { sourcePlaybackScore } from '@/lib/player/source-health';
 import { useVideoPlayer } from '@/lib/hooks/useVideoPlayer';
 import { useHistory } from '@/lib/store/history-store';
 import { FavoritesSidebar } from '@/components/favorites/FavoritesSidebar';
@@ -97,12 +98,18 @@ function PlayerContent() {
   }, [missingRequiredParams, router]);
 
   const [pendingFallback, setPendingFallback] = useState(false);
-  const [discoveredSources, setDiscoveredSources] = useState<SourceInfo[]>([]);
+  const discoveryTitleKey = JSON.stringify([title, isPremium]);
+  const [discovered, setDiscovered] = useState<{ key: string; sources: SourceInfo[] }>({ key: '', sources: [] });
+  const discoveredSources = useMemo(() => discovered.key === discoveryTitleKey ? discovered.sources : [], [discovered, discoveryTitleKey]);
   const groupedSourcesRef = useRef<SourceInfo[]>([]);
+  const fallbackAttemptsRef = useRef<{ title: string; sources: Set<string> }>({ title: '', sources: new Set() });
 
   const handleSourceUnavailable = useCallback(() => {
     const groupedSources = groupedSourcesRef.current;
-    const alternatives = groupedSources.filter((item) => item.source !== source);
+    const key = JSON.stringify([title, isPremium]);
+    if (fallbackAttemptsRef.current.title !== key) fallbackAttemptsRef.current = { title: key, sources: new Set() };
+    if (source) fallbackAttemptsRef.current.sources.add(source);
+    const alternatives = groupedSources.filter((item) => !fallbackAttemptsRef.current.sources.has(item.source));
     if (alternatives.length === 0) {
       setPendingFallback(true);
       return;
@@ -110,9 +117,7 @@ function PlayerContent() {
 
     setPendingFallback(false);
     const best = [...alternatives].sort((left, right) => {
-      const latA = left.latency ?? Infinity;
-      const latB = right.latency ?? Infinity;
-      return latA - latB;
+      return sourcePlaybackScore(left.source, left.latency, isPremium) - sourcePlaybackScore(right.source, right.latency, isPremium);
     })[0];
 
     const params = new URLSearchParams();
@@ -140,7 +145,21 @@ function PlayerContent() {
     setPlayUrl,
     setVideoError,
     fetchVideoDetails,
-  } = useVideoPlayer(videoId, source, episodeParam, isReversed, handleSourceUnavailable);
+  } = useVideoPlayer(videoId, source, episodeParam, isReversed, handleSourceUnavailable, isPremium);
+
+  const playbackKey = JSON.stringify([videoId, source, playUrl, currentEpisode]);
+  const [readyKey, setReadyKey] = useState('');
+  const backgroundReady = readyKey === playbackKey;
+  const allowBackground = useCallback(() => setReadyKey(playbackKey), [playbackKey]);
+  useEffect(() => {
+    if (playUrl && !loading && !videoError) setPendingFallback(false);
+  }, [playUrl, loading, videoError]);
+  useEffect(() => {
+    if (!playUrl || loading || backgroundReady) return;
+    // Autoplay can be blocked; do not hide alternatives indefinitely.
+    const timer = setTimeout(allowBackground, 8000);
+    return () => clearTimeout(timer);
+  }, [playUrl, loading, backgroundReady, allowBackground]);
 
   const groupedSources = useMemo<SourceInfo[]>(() => {
     let sources: SourceInfo[] = [];
@@ -193,9 +212,11 @@ function PlayerContent() {
   }, [discoveredSources, handleSourceUnavailable, pendingFallback]);
 
   // Background fetch alternative sources when none provided or when existing ones lack full info
-  const fetchedSourcesRef = useRef(false);
+  const fetchedSourcesRef = useRef('');
   useEffect(() => {
-    if (fetchedSourcesRef.current || !title) return;
+    if (!title || (!pendingFallback && !backgroundReady)) return;
+    const discoveryKey = JSON.stringify([title, isPremium, source, pendingFallback]);
+    if (fetchedSourcesRef.current === discoveryKey) return;
 
     // Check if existing grouped sources already have full info (pic + latency)
     let existingSources: SourceInfo[] = [];
@@ -210,14 +231,13 @@ function PlayerContent() {
       existingSources.every(s => s.pic || s.latency !== undefined);
     if (hasFullInfo) return;
 
-    fetchedSourcesRef.current = true;
-
     const settings = settingsStore.getSettings();
     const sourcesForMode = isPremium ? settings.premiumSources : settings.sources;
     const allSources = sourcesForMode?.filter((s: VideoSource) => s.enabled !== false) || [];
     // Only search other sources (not the current one)
-    const otherSources = allSources.filter((s: VideoSource) => s.id !== source);
+    const otherSources = allSources.filter((s: VideoSource) => s.id !== source && (!pendingFallback || !fallbackAttemptsRef.current.sources.has(s.id)));
     if (otherSources.length === 0) return;
+    fetchedSourcesRef.current = discoveryKey;
 
     const controller = new AbortController();
 
@@ -278,7 +298,10 @@ function PlayerContent() {
                       remarks: match.vod_remarks,
                     });
                     // Update state incrementally
-                    setDiscoveredSources([...found]);
+                    if (!controller.signal.aborted) setDiscovered(previous => ({
+                      key: discoveryTitleKey,
+                      sources: Array.from(new Map([...(previous.key === discoveryTitleKey ? previous.sources : []), ...found].map(item => [item.source, item])).values()),
+                    }));
                   }
                 }
               } catch { /* ignore parse errors */ }
@@ -291,8 +314,11 @@ function PlayerContent() {
       }
     })();
 
-    return () => controller.abort();
-  }, [groupedSourcesParam, gsKey, isPremium, pendingFallback, source, title]);
+    return () => {
+      controller.abort();
+      if (fetchedSourcesRef.current === discoveryKey) fetchedSourcesRef.current = '';
+    };
+  }, [groupedSourcesParam, gsKey, isPremium, pendingFallback, source, title, backgroundReady, discoveryTitleKey]);
 
   // Track current source for switching
   const [currentSourceId, setCurrentSourceId] = useState(source);
@@ -305,14 +331,15 @@ function PlayerContent() {
   // Track detected video resolution from the player
   const [detectedResolution, setDetectedResolution] = useState<VideoResolutionInfo | null>(null);
 
-  // Probe resolution for all grouped sources (not just the playing one)
+  // Probe a bounded set of alternatives after the first frame or startup grace period.
   const probeList = useMemo(() => {
-    return groupedSources.map((item) => ({
+    if (!backgroundReady) return [];
+    return groupedSources.filter(item => item.source !== source).slice(0, 6).map((item) => ({
       id: item.id,
       source: item.source,
       episodeIndex: currentEpisode,
     }));
-  }, [groupedSources, currentEpisode]);
+  }, [groupedSources, currentEpisode, backgroundReady, source]);
   const { resolutions: sourceResolutions } = useResolutionProbe(probeList);
 
   const handleResolutionDetected = useCallback((info: VideoResolutionInfo) => {
@@ -423,7 +450,7 @@ function PlayerContent() {
           <PlayerError
             error={videoError}
             onBack={() => router.back()}
-            onRetry={fetchVideoDetails}
+            onRetry={() => { fallbackAttemptsRef.current.sources.clear(); setPendingFallback(false); void fetchVideoDetails(); }}
           />
         ) : (
           <div className="space-y-4">
@@ -467,6 +494,7 @@ function PlayerContent() {
                   episodeName={videoData?.episodes?.[currentEpisode]?.name || ''}
                   externalTimeRef={playerTimeRef}
                   onResolutionDetected={handleResolutionDetected}
+                  onPlaybackReady={allowBackground}
                 />
               </div>
               <div className="hidden lg:block">
@@ -561,6 +589,8 @@ function PlayerContent() {
                       if (isPremium) {
                         params.set('premium', '1');
                       }
+                      fallbackAttemptsRef.current.sources.clear();
+                      setPendingFallback(false);
                       setCurrentSourceId(newSource.source);
                       router.replace(`/player?${params.toString()}`, { scroll: false });
                     }}

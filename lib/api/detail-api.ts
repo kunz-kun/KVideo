@@ -3,7 +3,7 @@ import type {
     VideoDetail,
     ApiDetailResponse,
 } from '@/lib/types';
-import { fetchWithTimeout, withRetry } from './http-utils';
+import { withRetry } from './http-utils';
 import { parseEpisodes } from './parsers';
 
 /**
@@ -11,30 +11,37 @@ import { parseEpisodes } from './parsers';
  */
 export async function getVideoDetail(
     id: string | number,
-    source: VideoSource
+    source: VideoSource,
+    signal?: AbortSignal,
 ): Promise<VideoDetail> {
     const url = new URL(`${source.baseUrl}${source.detailPath}`);
     url.searchParams.set('ac', 'detail');
     url.searchParams.set('ids', id.toString());
 
+    // A single deadline covers connection, retries and JSON body reads.
+    const controller = new AbortController();
+    const requestSignal = controller.signal;
+    const timer = setTimeout(() => controller.abort(new DOMException('Detail timeout', 'TimeoutError')), 10_000);
+    const onAbort = () => controller.abort(signal?.reason);
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener('abort', onAbort, { once: true });
     try {
-        const response = await withRetry(async () => {
-            const res = await fetchWithTimeout(url.toString(), {
+        const data = await withRetry(async () => {
+            if (requestSignal.aborted) throw requestSignal.reason;
+            const res = await fetch(url.toString(), {
                 method: 'GET',
-                headers: {
-                    'User-Agent': 'Mozilla/5.0',
-                    ...source.headers,
-                },
+                headers: { 'User-Agent': 'Mozilla/5.0', ...source.headers },
+                signal: requestSignal,
+                cache: 'no-store',
             });
-
             if (!res.ok) {
-                throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+                // Retry only transient server errors, never permanent 4xx responses.
+                const error = new Error(`HTTP ${res.status}: ${res.statusText}`);
+                if (res.status < 500) error.name = 'AbortError';
+                throw error;
             }
-
-            return res;
-        });
-
-        const data: ApiDetailResponse = await response.json();
+            return await res.json() as ApiDetailResponse;
+        }, 1);
 
         if (data.code !== 1 && data.code !== 0) {
             throw new Error(data.msg || 'Invalid API response');
@@ -80,11 +87,12 @@ export async function getVideoDetail(
         };
     } catch (error) {
         console.error(`Detail fetch failed for source ${source.name}:`, error);
-        throw {
-            code: 'DETAIL_FAILED',
-            message: `Failed to fetch video detail from ${source.name}`,
-            source: source.id,
-            retryable: false,
-        };
+        if (requestSignal.aborted) throw requestSignal.reason;
+        throw error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)
+            ? error
+            : new Error('视频源不可用，请尝试其他来源');
+    } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
     }
 }

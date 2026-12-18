@@ -1,7 +1,7 @@
 import 'server-only';
 
 import type { RuntimeFeatures } from '@/lib/config/runtime-features';
-import { isCloudflareDeployment, isVercelDeployment } from '@/lib/config/deployment';
+import { isCloudflareDeployment, isVercelDeployment, isEdgeOneDeployment } from '@/lib/config/deployment';
 
 function getRestrictedFeatures(
   deploymentProvider: RuntimeFeatures['deploymentProvider'],
@@ -18,6 +18,10 @@ function getRestrictedFeatures(
 }
 
 export function getRuntimeFeatures(): RuntimeFeatures {
+  if (isEdgeOneDeployment()) {
+    return getRestrictedFeatures('edgeone', 'EdgeOne');
+  }
+
   if (isCloudflareDeployment()) {
     return getRestrictedFeatures('cloudflare', 'Cloudflare');
   }

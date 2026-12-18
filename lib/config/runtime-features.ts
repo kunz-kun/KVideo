@@ -1,4 +1,4 @@
-export type DeploymentProvider = 'self-hosted' | 'vercel' | 'cloudflare';
+export type DeploymentProvider = 'self-hosted' | 'vercel' | 'cloudflare' | 'edgeone';
 
 export interface RuntimeFeatures {
   deploymentProvider: DeploymentProvider;

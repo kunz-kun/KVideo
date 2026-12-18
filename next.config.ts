@@ -15,7 +15,7 @@ const nextConfig: NextConfig = {
     removeConsole: process.env.NODE_ENV === 'production',
   },
 
-  output: 'standalone',
+  ...(process.env.NEXT_PUBLIC_KVIDEO_MANAGED_PROVIDER !== 'edgeone' ? { output: 'standalone' } : {}),
   outputFileTracingRoot: __dirname,
   turbopack: {
     root: __dirname,

@@ -153,45 +153,6 @@ export function EpisodeList({
     return config?.baseUrl || null;
   }, []);
 
-  // Initialize latencies from sources
-  useEffect(() => {
-    if (!sources) return;
-    const hasMissing = sources.some((source) => source.latency === undefined);
-
-    // Auto-refresh latencies for sources that don't have them
-    if (hasMissing && sources.length > 1) {
-      const autoRefresh = async () => {
-        const missing = sources.filter(s => s.latency === undefined);
-        const results = await Promise.all(
-          missing.map(async (source) => {
-            try {
-              const pingUrl = getSourcePingUrl(source.source);
-              if (!pingUrl) return { source: source.source, latency: undefined };
-              const response = await fetch('/api/ping', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ url: pingUrl }),
-              });
-              if (response.ok) {
-                const data = await response.json();
-                return { source: source.source, latency: data.latency as number | undefined };
-              }
-            } catch { /* ignore */ }
-            return { source: source.source, latency: undefined };
-          })
-        );
-        setLatencies(prev => {
-          const updated = { ...prev };
-          results.forEach(({ source, latency }) => {
-            if (latency !== undefined) updated[source] = latency;
-          });
-          return updated;
-        });
-      };
-      autoRefresh();
-    }
-  }, [sources, getSourcePingUrl]);
-
   // Refresh latencies
   const refreshLatencies = useCallback(async () => {
     if (!sources) return;

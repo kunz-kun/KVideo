@@ -2,9 +2,11 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { settingsStore } from '@/lib/store/settings-store';
+import { requestVideoDetail, getConfiguredVideoSource } from '@/lib/player/client-detail';
+import { DetailLoadError } from '@/lib/player/detail-loader';
 
 interface VideoData {
-  vod_id: string;
+  vod_id: string | number;
   vod_name: string;
   vod_pic?: string;
   vod_content?: string;
@@ -33,7 +35,8 @@ export function useVideoPlayer(
   source: string | null,
   episodeParam: string | null,
   isReversed: boolean = false,
-  onSourceUnavailable?: () => void
+  onSourceUnavailable?: () => void,
+  isPremium = false,
 ): UseVideoPlayerReturn {
   const [videoData, setVideoData] = useState<VideoData | null>(null);
   // Initialize loading to true if we have the necessary params to start fetching
@@ -62,108 +65,55 @@ export function useVideoPlayer(
 
 
 
-  const fetchVideoDetails = useCallback(async () => {
+  const requestVersion = useRef(0);
+  const fetchDetails = useCallback(async (refresh = false) => {
     if (!videoId || !source) return;
-
+    const version = ++requestVersion.current;
+    setVideoError('');
+    setLoading(true);
     try {
-      // Don't clear error immediately if we are just retrying silently, 
-      // but for manual retry or initial load we should.
-      // Let's clear it to show loading state if we want, or keep it.
-      // Standard behavior: clear error and show loading.
-      setVideoError('');
-      setLoading(true);
-
-      const settings = settingsStore.getSettings();
-      const allSources = [
-        ...settings.sources,
-        ...settings.premiumSources,
-        ...settings.subscriptions,
-      ];
-
-      const sourceConfig = allSources.find(s => s.id === source);
-      let response;
-
-      if (sourceConfig) {
-        response = await fetch('/api/detail', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: videoId, source: sourceConfig })
-        });
+      const detail = await requestVideoDetail(videoId, source, isPremium, refresh);
+      if (version !== requestVersion.current) return;
+      if (detail.episodes?.length) {
+        setVideoData(detail);
+        const defaultIndex = isReversedRef.current ? detail.episodes.length - 1 : 0;
+        const index = episodeParamRef.current ? parseInt(episodeParamRef.current, 10) : defaultIndex;
+        const validIndex = index >= 0 && index < detail.episodes.length ? index : defaultIndex;
+        setCurrentEpisode(validIndex);
+        setPlayUrl(detail.episodes[validIndex].url);
       } else {
-        response = await fetch(`/api/detail?id=${videoId}&source=${source}`);
-      }
-
-      const data = await response.json();
-      const sourceUnavailable =
-        response.status === 404 ||
-        (response.status === 400 && typeof data?.error === 'string' && data.error.toLowerCase().includes('source')) ||
-        (typeof data?.error === 'string' && data.error.includes('视频源不可用'));
-
-      if (!response.ok) {
-        if (sourceUnavailable) {
-          setVideoError(data.error || '该视频源不可用。请返回并尝试其他来源。');
-          setLoading(false);
-          onSourceUnavailableRef.current?.();
-          return;
-        }
-        throw new Error(data.error || `HTTP ${response.status}: ${response.statusText}`);
-      }
-
-      if (data.success && data.data) {
-        setVideoData(data.data);
-        setLoading(false);
-
-        if (data.data.episodes && data.data.episodes.length > 0) {
-          const latestIsReversed = isReversedRef.current;
-          const latestEpisodeParam = episodeParamRef.current;
-
-          const defaultIndex = latestIsReversed ? data.data.episodes.length - 1 : 0;
-          const episodeIndex = latestEpisodeParam ? parseInt(latestEpisodeParam, 10) : defaultIndex;
-          const validIndex = (episodeIndex >= 0 && episodeIndex < data.data.episodes.length) ? episodeIndex : defaultIndex;
-
-          const episodeUrl = data.data.episodes[validIndex].url;
-          setCurrentEpisode(validIndex);
-          setPlayUrl(episodeUrl);
-        } else {
-          setVideoError('该来源没有可播放的剧集');
-          setLoading(false);
-        }
-      } else {
-        throw new Error(data.error || '来自 API 的响应无效');
+        setVideoData(null);
+        setPlayUrl('');
+        setVideoError('该来源没有可播放的剧集');
+        onSourceUnavailableRef.current?.();
       }
     } catch (error) {
-      console.error('Failed to fetch video details:', error);
-      setVideoError(error instanceof Error ? error.message : '加载视频详情失败。');
-      setLoading(false);
+      if (version !== requestVersion.current) return;
+      setVideoData(null);
+      setPlayUrl('');
+      const message = error instanceof Error ? error.message : '加载视频详情失败。';
+      setVideoError(error instanceof Error && error.name === 'AbortError' ? '片源连接超时，请尝试其他来源' : message);
+      if (!(error instanceof DetailLoadError) || [400, 404, 502, 504].includes(error.status)) {
+        onSourceUnavailableRef.current?.();
+      }
+    } finally {
+      if (version === requestVersion.current) setLoading(false);
     }
-  }, [videoId, source]);
+  }, [videoId, source, isPremium]);
 
-  // EFFECT: Retry logic when settings change (e.g., sources loaded from subscriptions)
+  const fetchVideoDetails = useCallback(() => fetchDetails(true), [fetchDetails]);
+
+  // Retry only when the previously missing source configuration becomes available.
   useEffect(() => {
-    if (!videoId || !source || !videoError) return;
-
+    if (!videoId || !source || !videoError || getConfiguredVideoSource(source, isPremium)) return;
     const unsubscribe = settingsStore.subscribe(() => {
-      // If we are currently in an error state (likely "Invalid source configuration"),
-      // and settings updated (likely new sources arrived), try fetching again.
-      // We can be smarter: check if the source ID now exists in the store.
-      const settings = settingsStore.getSettings();
-      const allSources = [
-        ...settings.sources,
-        ...settings.premiumSources,
-        ...settings.subscriptions, // note: subscription items aren't usually video sources directly but let's check broadly
-      ];
-
-      // We really need to check if the specific source ID is now available
-      // But since 'subscriptions' in store expands into 'sources'/'premiumSources',
-      // we just check if any sources exist now.
-      if (allSources.length > 0) {
-        console.log("Settings updated, retrying video fetch...");
-        fetchVideoDetails();
+      if (getConfiguredVideoSource(source, isPremium)) {
+        unsubscribe();
+        void fetchDetails(true);
       }
     });
-
-    return () => unsubscribe();
-  }, [videoId, source, videoError, fetchVideoDetails]);
+    return unsubscribe;
+  }, [videoId, source, isPremium, videoError, fetchDetails]);
 
   // Sync state from params if they change externally (e.g. back/forward navigation)
   useEffect(() => {
@@ -184,9 +134,10 @@ export function useVideoPlayer(
       setVideoData(null);
       setCurrentEpisode(0);
       setPlayUrl('');
-      fetchVideoDetails();
+      void fetchDetails();
     }
-  }, [videoId, source, fetchVideoDetails]);
+    return () => { requestVersion.current++; };
+  }, [videoId, source, fetchDetails]);
 
   return {
     videoData,

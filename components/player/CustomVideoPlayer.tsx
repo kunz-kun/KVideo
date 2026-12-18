@@ -9,6 +9,7 @@ interface CustomVideoPlayerProps {
   onError?: (error: string) => void;
   onTimeUpdate?: (currentTime: number, duration: number) => void;
   onPlaybackStarted?: () => void;
+  onFirstFrameReady?: () => void;
   initialTime?: number;
   shouldAutoPlay?: boolean;
   // Episode navigation props for auto-skip/auto-next

@@ -1,0 +1,5 @@
+{
+  "buildCommand": "NEXT_PUBLIC_KVIDEO_MANAGED_PROVIDER=edgeone npm run build",
+  "installCommand": "npm ci",
+  "nodeVersion": "22.21.1"
+}
