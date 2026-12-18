@@ -3,8 +3,8 @@ import { buildDoubanImageCandidates } from '@/lib/server/douban-image';
 
 export const runtime = 'edge';
 
-const TOTAL_TIMEOUT_MS = 6500;
-const MIRROR_TIMEOUT_MS = 2200;
+const TOTAL_TIMEOUT_MS = 12_000;
+const MIRROR_TIMEOUT_MS = 5_500;
 
 const REQUEST_HEADERS = {
     'User-Agent':
@@ -30,11 +30,13 @@ export async function GET(request: Request) {
     for (const candidate of candidates) {
         const remaining = deadline - Date.now();
         if (remaining <= 0) break;
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), Math.min(remaining, MIRROR_TIMEOUT_MS));
         try {
             const imageResponse = await fetch(candidate, {
                 headers: REQUEST_HEADERS,
                 redirect: 'error',
-                signal: AbortSignal.timeout(Math.min(remaining, MIRROR_TIMEOUT_MS)),
+                signal: controller.signal,
             });
             const contentType = imageResponse.headers.get('content-type') || '';
             if (!imageResponse.ok || !imageResponse.body ||
@@ -43,7 +45,8 @@ export async function GET(request: Request) {
                 continue;
             }
 
-            return new Response(imageResponse.body, {
+            const image = await imageResponse.arrayBuffer();
+            return new Response(image, {
                 headers: {
                     'Content-Type': contentType,
                     'Cache-Control': 'public, max-age=15720000, s-maxage=15720000',
@@ -52,6 +55,8 @@ export async function GET(request: Request) {
         } catch {
             // Try the next mirror within the same request budget.
             continue;
+        } finally {
+            clearTimeout(timeout);
         }
     }
 

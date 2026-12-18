@@ -57,3 +57,27 @@ test('image proxy falls back after a mirror network failure', async (context) =>
     'https://img9.doubanio.com/poster.webp',
   ]);
 });
+
+test('a stalled image body is aborted before the proxy tries another mirror', async context => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  const requested: string[] = [];
+  context.mock.method(globalThis, 'fetch', async (input: string | URL | Request, options: RequestInit) => {
+    requested.push(String(input));
+    if (requested.length === 1) {
+      return new Response(new ReadableStream({
+        start(controller) {
+          options.signal?.addEventListener('abort', () => controller.error(options.signal?.reason), { once: true });
+        },
+      }), { headers: { 'content-type': 'image/jpeg' } });
+    }
+    return new Response('image-bytes', { headers: { 'content-type': 'image/jpeg' } });
+  });
+
+  const target = encodeURIComponent('https://img1.doubanio.com/poster.jpg');
+  const pending = GET(new Request(`https://kvideo.test/api/douban/image?url=${target}`));
+  context.mock.timers.tick(5500);
+  const response = await pending;
+
+  assert.equal(await response.text(), 'image-bytes');
+  assert.equal(requested.length, 2);
+});
