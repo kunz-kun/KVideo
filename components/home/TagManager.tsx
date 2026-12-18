@@ -1,8 +1,9 @@
 import { Icons } from '@/components/ui/Icon';
-import { DragEndEvent } from '@dnd-kit/core';
+import { lazy, Suspense } from 'react';
 import { TagInput } from './TagInput';
-import { TagList } from './TagList';
-import { Tag } from './SortableTag';
+import { TagList, type Tag } from './TagList';
+
+const SortableTagList = lazy(() => import('./SortableTag').then(module => ({ default: module.SortableTagList })));
 
 interface RecommendTagConfig {
   label: string;
@@ -22,7 +23,7 @@ interface TagManagerProps {
   onRestoreDefaults: () => void;
   onNewTagInputChange: (value: string) => void;
   onAddTag: () => void;
-  onDragEnd: (event: DragEndEvent) => void;
+  onReorderTags: (tags: Tag[]) => void;
   onJustAddedTagHandled: () => void;
   isLoadingTags?: boolean;
   recommendTag?: RecommendTagConfig;
@@ -40,11 +41,13 @@ export function TagManager({
   onRestoreDefaults,
   onNewTagInputChange,
   onAddTag,
-  onDragEnd,
+  onReorderTags,
   onJustAddedTagHandled,
   isLoadingTags,
   recommendTag,
 }: TagManagerProps) {
+  const listProps = { tags, selectedTag, onTagSelect, recommendTag };
+
   return (
     <>
       {/* Management Controls */}
@@ -82,18 +85,18 @@ export function TagManager({
           <Icons.RefreshCw size={16} className="animate-spin text-[var(--accent-color)]" />
           <span className="text-sm text-[var(--text-color-secondary)]">正在加载标签...</span>
         </div>
+      ) : showTagManager ? (
+        <Suspense fallback={<TagList {...listProps} showTagManager />}>
+          <SortableTagList
+            {...listProps}
+            justAddedTag={justAddedTag}
+            onTagDelete={onTagDelete}
+            onReorderTags={onReorderTags}
+            onJustAddedTagHandled={onJustAddedTagHandled}
+          />
+        </Suspense>
       ) : (
-        <TagList
-          tags={tags}
-          selectedTag={selectedTag}
-          showTagManager={showTagManager}
-          justAddedTag={justAddedTag}
-          onTagSelect={onTagSelect}
-          onTagDelete={onTagDelete}
-          onDragEnd={onDragEnd}
-          onJustAddedTagHandled={onJustAddedTagHandled}
-          recommendTag={recommendTag}
-        />
+        <TagList {...listProps} />
       )}
     </>
   );

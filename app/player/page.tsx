@@ -223,61 +223,68 @@ function PlayerContent() {
 
     (async () => {
       try {
-        const response = await fetch('/api/search-parallel', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ query: title, sources: otherSources, page: 1 }),
-          signal: controller.signal,
-        });
-        if (!response.ok || !response.body) return;
-
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
         const found: SourceInfo[] = [];
         const normalizedTitle = title.toLowerCase().trim();
 
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n');
-          buffer = lines.pop() || '';
+        let maxPageCount = 1;
+        for (let page = 1; page <= maxPageCount; page++) {
+          const response = await fetch('/api/search-parallel', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ query: title, sources: otherSources, page }),
+            signal: controller.signal,
+          });
+          if (!response.ok || !response.body) return;
 
-          for (const line of lines) {
-            if (!line.startsWith('data: ')) continue;
-            try {
-              const data = JSON.parse(line.slice(6));
-              if (data.type === 'videos' && data.videos) {
-                // Find exact or close title match
-                const match = data.videos.find((v: {
-                  vod_name?: string;
-                  vod_id: string | number;
-                  source: string;
-                  sourceDisplayName?: string;
-                  latency?: number;
-                  vod_pic?: string;
-                  type_name?: string;
-                  vod_remarks?: string;
-                }) =>
-                  v.vod_name?.toLowerCase().trim() === normalizedTitle
-                );
-                if (match) {
-                  found.push({
-                    id: match.vod_id,
-                    source: match.source,
-                    sourceName: match.sourceDisplayName || getSourceName(match.source),
-                    latency: match.latency,
-                    pic: match.vod_pic,
-                    typeName: match.type_name,
-                    remarks: match.vod_remarks,
-                  });
-                  // Update state incrementally
-                  setDiscoveredSources([...found]);
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split('\n');
+            buffer = lines.pop() || '';
+
+            for (const line of lines) {
+              if (!line.startsWith('data: ')) continue;
+              try {
+                const data = JSON.parse(line.slice(6));
+                if (data.type === 'complete') {
+                  maxPageCount = data.maxPageCount ?? 1;
                 }
-              }
-            } catch { /* ignore parse errors */ }
+                if (data.type === 'videos' && data.videos) {
+                  // Find exact or close title match
+                  const match = data.videos.find((v: {
+                    vod_name?: string;
+                    vod_id: string | number;
+                    source: string;
+                    sourceDisplayName?: string;
+                    latency?: number;
+                    vod_pic?: string;
+                    type_name?: string;
+                    vod_remarks?: string;
+                  }) =>
+                    v.vod_name?.toLowerCase().trim() === normalizedTitle
+                  );
+                  if (match) {
+                    found.push({
+                      id: match.vod_id,
+                      source: match.source,
+                      sourceName: match.sourceDisplayName || getSourceName(match.source),
+                      latency: match.latency,
+                      pic: match.vod_pic,
+                      typeName: match.type_name,
+                      remarks: match.vod_remarks,
+                    });
+                    // Update state incrementally
+                    setDiscoveredSources([...found]);
+                  }
+                }
+              } catch { /* ignore parse errors */ }
+            }
           }
+          if (!pendingFallback || found.length > 0) break;
         }
       } catch {
         // Silently ignore - this is a background enhancement

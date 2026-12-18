@@ -12,6 +12,7 @@ export function useSearchState() {
     const [currentPage, setCurrentPage] = useState(1);
     const [maxPageCount, setMaxPageCount] = useState(1);
     const [loadingMore, setLoadingMore] = useState(false);
+    const [loadMoreFailed, setLoadMoreFailed] = useState(false);
     const currentQueryRef = useRef<string>('');
 
     const resetState = useCallback(() => {
@@ -25,6 +26,7 @@ export function useSearchState() {
         setCurrentPage(1);
         setMaxPageCount(1);
         setLoadingMore(false);
+        setLoadMoreFailed(false);
         currentQueryRef.current = '';
     }, []);
 
@@ -39,6 +41,7 @@ export function useSearchState() {
         setCurrentPage(1);
         setMaxPageCount(1);
         setLoadingMore(false);
+        setLoadMoreFailed(false);
         currentQueryRef.current = query;
     }, []);
 
@@ -63,6 +66,8 @@ export function useSearchState() {
         setMaxPageCount,
         loadingMore,
         setLoadingMore,
+        loadMoreFailed,
+        setLoadMoreFailed,
         currentQueryRef,
         resetState,
         startSearch,

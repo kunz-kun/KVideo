@@ -31,7 +31,11 @@ test('tag management list uses wrapping chip layout instead of a horizontal sear
     'utf8',
   );
 
-  assert.match(source, /rectSortingStrategy/);
+  const manager = readFileSync(join(projectRoot, 'components/home/TagManager.tsx'), 'utf8');
+  const sortable = readFileSync(join(projectRoot, 'components/home/SortableTag.tsx'), 'utf8');
+
   assert.match(source, /showTagManager\s*\?\s*'flex-wrap overflow-visible'/);
-  assert.match(source, /showTagManager \? rectSortingStrategy : horizontalListSortingStrategy/);
+  assert.doesNotMatch(source, /@dnd-kit/);
+  assert.match(manager, /lazy\(\(\) => import\('\.\/SortableTag'\)/);
+  assert.match(sortable, /strategy=\{rectSortingStrategy\}/);
 });

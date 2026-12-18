@@ -196,3 +196,31 @@ test('first-visit subscription downloads survive regenerated default IDs without
     assert.equal(merged?.subscriptions[0].lastUpdated, 123);
     assert.equal(mergeSubscriptionDownload({ ...latest, subscriptions: [] }, url, parsed), null);
 });
+
+test('parallel search fetches only the requested page and reports the available page count', async context => {
+    const requestedPages: number[] = [];
+    context.mock.method(globalThis, 'fetch', async (input: string | URL | Request) => {
+        const page = Number(new URL(String(input)).searchParams.get('pg'));
+        requestedPages.push(page);
+        return Response.json({
+            code: 1,
+            pagecount: 9,
+            list: [{ vod_id: String(page), vod_name: '分页测试' }],
+        });
+    });
+
+    for (const page of [1, 2]) {
+        const response = await POST(new NextRequest('https://example.com/api/search-parallel', {
+            method: 'POST',
+            body: JSON.stringify({
+                query: '分页测试',
+                page,
+                sources: [{ id: 'fixture', name: 'fixture', baseUrl: 'https://source.example', searchPath: '/' }],
+            }),
+        }));
+        const messages = (await response.text()).trim().split('\n\n').map(line => JSON.parse(line.slice(6)));
+        assert.equal(messages.find(message => message.type === 'videos')?.videos[0]?.vod_id, String(page));
+        assert.equal(messages.at(-1)?.maxPageCount, 3);
+    }
+    assert.deepEqual(requestedPages, [1, 2]);
+});

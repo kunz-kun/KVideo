@@ -23,6 +23,10 @@ function PremiumHomePage() {
         handleSearch,
         handleReset,
         handleCancelSearch,
+        loadMore,
+        hasMore,
+        loadingMore,
+        loadMoreFailed,
     } = usePremiumHomePage();
 
     return (
@@ -52,17 +56,21 @@ function PremiumHomePage() {
             {/* Main Content */}
             <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-20">
                 {/* Results Section */}
-                {(results.length >= 1 || (!loading && results.length > 0)) && (
+                {(results.length > 0 || (!loading && hasSearched && hasMore)) && (
                     <SearchResults
                         results={results}
                         availableSources={availableSources}
                         loading={loading}
+                        hasMore={hasMore}
+                        loadingMore={loadingMore}
+                        loadMoreFailed={loadMoreFailed}
+                        onLoadMore={loadMore}
                         isPremium={true}
                     />
                 )}
 
                 {/* No Results */}
-                {!loading && hasSearched && results.length === 0 && (
+                {!loading && hasSearched && results.length === 0 && !hasMore && (
                     <NoResults onReset={handleReset} error={error} onRetry={() => handleSearch(query)} />
                 )}
 

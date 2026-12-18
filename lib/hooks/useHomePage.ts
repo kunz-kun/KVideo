@@ -39,35 +39,33 @@ export function useHomePage() {
         loadMore,
         hasMore,
         loadingMore,
+        loadMoreFailed,
     } = useParallelSearch(
         saveToCache,
         onUrlUpdate
     );
 
-    // Core search execution function - extracted to eliminate duplication
+    const getSearchSources = useCallback(() => {
+        const settings = settingsStore.getSettings();
+        const sources = settings.sources.filter(source => source.enabled !== false);
+        for (const source of userSourcesStore.getSources()) {
+            if (source.enabled !== false && !sources.some(item => item.id === source.id)) {
+                sources.push(source);
+            }
+        }
+        return { sources, sortBy: settings.sortBy };
+    }, []);
+
     const executeSearch = useCallback((searchQuery: string) => {
         if (!searchQuery.trim()) return false;
 
-        const settings = settingsStore.getSettings();
-        const enabledSources = settings.sources.filter(s => s.enabled !== false);
+        const { sources, sortBy } = getSearchSources();
+        if (!sources.length) return false;
 
-        // Merge user personal sources
-        const userSources = userSourcesStore.getSources().filter(s => s.enabled !== false);
-        const allSources = [...enabledSources];
-        for (const us of userSources) {
-            if (!allSources.find(s => s.id === us.id)) {
-                allSources.push(us);
-            }
-        }
-
-        if (allSources.length === 0) {
-            return false;
-        }
-
-        performSearch(searchQuery, allSources, settings.sortBy);
+        performSearch(searchQuery, sources, sortBy);
         hasSearchedWithSourcesRef.current = true;
         return true;
-    }, [performSearch]);
+    }, [getSearchSources, performSearch]);
 
     // Re-sort results when sort preference changes
     useEffect(() => {
@@ -140,13 +138,14 @@ export function useHomePage() {
             if (cached && cached.query === urlQuery && cached.results.length > 0) {
                 isInitialCacheLoad.current = true;
                 setHasSearched(true);
-                loadCachedResults(cached.results, cached.availableSources);
+                const { sources, sortBy } = getSearchSources();
+                loadCachedResults(cached, sources, sortBy);
                 hasSearchedWithSourcesRef.current = true;
             } else {
                 handleSearch(urlQuery);
             }
         }
-    }, [searchParams, loadFromCache, loadCachedResults, handleSearch]);
+    }, [searchParams, loadFromCache, loadCachedResults, handleSearch, getSearchSources]);
 
 
 
@@ -178,5 +177,6 @@ export function useHomePage() {
         loadMore,
         hasMore,
         loadingMore,
+        loadMoreFailed,
     };
 }

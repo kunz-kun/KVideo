@@ -8,23 +8,26 @@ const DOUBAN_IMAGE_HOSTS = [
 ];
 
 export function buildDoubanImageCandidates(rawUrl: string): string[] {
-  const candidates = [rawUrl];
-
   try {
     const parsed = new URL(rawUrl);
-    if (!/^img\d+\.doubanio\.com$/.test(parsed.hostname)) {
-      return candidates;
+    if (
+      parsed.origin !== `https://${parsed.hostname}` ||
+      parsed.username ||
+      parsed.password ||
+      !/^img\d+\.doubanio\.com$/.test(parsed.hostname)
+    ) {
+      return [];
     }
 
+    const candidates = [parsed.toString()];
     for (const host of DOUBAN_IMAGE_HOSTS) {
       if (host === parsed.hostname) continue;
       const alternate = new URL(parsed.toString());
       alternate.hostname = host;
       candidates.push(alternate.toString());
     }
+    return candidates;
   } catch {
-    // Leave malformed URLs to fetch so the route returns its normal proxy error.
+    return [];
   }
-
-  return candidates;
 }

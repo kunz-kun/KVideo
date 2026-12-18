@@ -26,7 +26,7 @@ export function PremiumContent({ onSearch }: PremiumContentProps) {
         handleAddTag,
         handleDeleteTag,
         handleRestoreDefaults,
-        handleDragEnd,
+        handleReorderTags,
     } = usePremiumTagManager();
 
     const {
@@ -89,7 +89,7 @@ export function PremiumContent({ onSearch }: PremiumContentProps) {
                 onRestoreDefaults={handleRestoreDefaults}
                 onNewTagInputChange={setNewTagInput}
                 onAddTag={handleAddTag}
-                onDragEnd={handleDragEnd}
+                onReorderTags={handleReorderTags}
                 onJustAddedTagHandled={() => setJustAddedTag(false)}
                 recommendTag={hasHistory ? {
                     label: '为你推荐',

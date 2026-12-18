@@ -124,32 +124,26 @@ export function PasswordGate({
   const [loginMode, setLoginMode] = useState<LoginMode>('none');
 
   useEffect(() => {
-    let mounted = true;
+    const controller = new AbortController();
 
     const init = async () => {
       const mirroredSession = getSession();
 
       try {
-        const [configRes, sessionRes] = await Promise.all([
-          fetch('/api/auth'),
-          fetch('/api/auth/session'),
-        ]);
-
-        if (!configRes.ok) {
-          throw new Error('Failed to fetch auth config');
-        }
-
-        const config = await configRes.json();
-        const sessionStatus = sessionRes.ok ? await sessionRes.json() : { authenticated: false, session: null };
-
-        if (!mounted) return;
+        const response = await fetch('/api/auth/session', {
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error('Failed to check session');
+        const config = await response.json();
+        if (controller.signal.aborted) return;
 
         setPersistSession(config.persistSession);
         setLoginMode(config.loginMode || 'none');
         applyRuntimeConfig(config);
 
-        const serverSession = sessionStatus.authenticated && sessionStatus.session
-          ? toAuthSession(sessionStatus.session)
+        const serverSession = config.authenticated && config.session
+          ? toAuthSession(config.session)
           : null;
         const gateState = resolvePasswordGateState({
           hasAuth: !!config.hasAuth,
@@ -178,17 +172,16 @@ export function PasswordGate({
         setIsLocked(true);
         setIsClient(true);
       } catch {
-        if (!mounted) return;
-        setIsLocked(initialHasAuth && !mirroredSession);
+        if (controller.signal.aborted) return;
+        setIsLocked(initialHasAuth);
+        if (initialHasAuth) setError('暂时无法验证访问权限，请刷新页面重试');
         setIsClient(true);
       }
     };
 
     init();
 
-    return () => {
-      mounted = false;
-    };
+    return () => controller.abort();
   }, [initialHasAuth]);
 
   const handleUnlock = async (event: React.FormEvent) => {
@@ -231,7 +224,13 @@ export function PasswordGate({
     setTimeout(() => form?.classList.remove('animate-shake'), 500);
   };
 
-  if (!isClient) return null;
+  if (!isClient) {
+    return (
+      <div role="status" className="flex min-h-screen items-center justify-center text-sm text-[var(--text-color-secondary)]">
+        正在验证访问权限…
+      </div>
+    );
+  }
 
   if (!isLocked) {
     return <>{children}</>;
