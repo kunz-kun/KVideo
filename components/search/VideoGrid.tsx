@@ -6,6 +6,8 @@ import { VideoCard } from './VideoCard';
 import { VideoGroupCard, GroupedVideo } from './VideoGroupCard';
 import { settingsStore } from '@/lib/store/settings-store';
 import { Video } from '@/lib/types';
+import { preloadPlayerDetail } from '@/lib/player/client-detail';
+import { sourcePlaybackScore } from '@/lib/player/source-health';
 import { useResolutionProbe } from '@/lib/hooks/useResolutionProbe';
 
 interface VideoGridProps {
@@ -70,18 +72,14 @@ export const VideoGrid = memo(function VideoGrid({
     return () => unsubscribe();
   }, [pathname, searchParams, videos.length]);
 
-  if (videos.length === 0) {
-    return null;
-  }
-
   // Build stable list of videos to probe for resolution
   const videosToProbe = useMemo(() => {
     if (displayMode === 'grouped') {
       // For grouped mode, will probe after grouping
       return [];
     }
-    return videos.map(v => ({ id: String(v.vod_id), source: v.source }));
-  }, [videos, displayMode]);
+    return videos.slice(0, visibleCount).map(v => ({ id: String(v.vod_id), source: v.source }));
+  }, [videos, displayMode, visibleCount]);
 
   // Group videos by name when in grouped mode
   const groupedVideos = useMemo<GroupedVideo[]>(() => {
@@ -100,9 +98,7 @@ export const VideoGrid = memo(function VideoGrid({
     return Array.from(groups.entries()).map(([, groupVideos]) => {
       // Sort by latency (lowest first) 
       const sorted = [...groupVideos].sort((a, b) => {
-        if (a.latency === undefined) return 1;
-        if (b.latency === undefined) return -1;
-        return a.latency - b.latency;
+        return sourcePlaybackScore(a.source, a.latency, isPremium) - sourcePlaybackScore(b.source, b.latency, isPremium);
       });
 
       return {
@@ -111,7 +107,7 @@ export const VideoGrid = memo(function VideoGrid({
         name: sorted[0].vod_name,
       };
     });
-  }, [videos, displayMode]);
+  }, [videos, displayMode, isPremium]);
 
   // Callback ref for the load more trigger
   const loadMoreRef = useCallback((node: HTMLDivElement | null) => {
@@ -132,14 +128,14 @@ export const VideoGrid = memo(function VideoGrid({
   const handleCardClick = useCallback((e: React.MouseEvent, videoId: string, videoUrl: string) => {
     const isMobile = window.innerWidth < 1024;
 
-    if (isMobile) {
-      if (activeCardId === videoId) {
-        window.location.href = videoUrl;
-      } else {
-        e.preventDefault();
-        setActiveCardId(videoId);
-      }
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    if (isMobile && activeCardId !== videoId) {
+      e.preventDefault();
+      setActiveCardId(videoId);
+      return;
     }
+    // Start detail loading alongside Next.js navigation, not while browsing unrelated results.
+    preloadPlayerDetail(videoUrl);
   }, [activeCardId]);
 
   // Normal mode items
@@ -178,12 +174,19 @@ export const VideoGrid = memo(function VideoGrid({
   // Build probe list for grouped mode (probe representative of each group)
   const groupedProbeList = useMemo(() => {
     if (displayMode !== 'grouped') return [];
-    return groupedVideos.map(g => ({ id: String(g.representative.vod_id), source: g.representative.source }));
-  }, [groupedVideos, displayMode]);
+    return groupedVideos.slice(0, visibleCount).map(g => ({ id: String(g.representative.vod_id), source: g.representative.source }));
+  }, [groupedVideos, displayMode, visibleCount]);
 
   // Probe resolutions
   const probeList = displayMode === 'grouped' ? groupedProbeList : videosToProbe;
-  const { resolutions, isProbing } = useResolutionProbe(probeList);
+  // Avoid a burst of detail/manifest requests while streaming search results.
+  const [settledProbeList, setSettledProbeList] = useState<typeof probeList>([]);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettledProbeList(probeList.slice(Math.max(0, probeList.length - 24), Math.max(0, probeList.length - 24) + 12)), 1800);
+    return () => clearTimeout(timer);
+  }, [probeList]);
+  const { resolutions, isProbing } = useResolutionProbe(settledProbeList);
+  if (videos.length === 0) return null;
 
   const totalItems = displayMode === 'grouped' ? groupItems.length : videoItems.length;
 

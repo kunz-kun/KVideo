@@ -60,6 +60,7 @@ interface DesktopVideoPlayerProps {
   onError?: (error: string) => void;
   onTimeUpdate?: (currentTime: number, duration: number) => void;
   onPlaybackStarted?: () => void;
+  onFirstFrameReady?: () => void;
   initialTime?: number;
   shouldAutoPlay?: boolean;
   // Episode navigation props for auto-skip/auto-next
@@ -81,6 +82,7 @@ export function DesktopVideoPlayer({
   onError,
   onTimeUpdate,
   onPlaybackStarted,
+  onFirstFrameReady,
   initialTime = 0,
   shouldAutoPlay = false,
   totalEpisodes = 1,
@@ -216,7 +218,8 @@ export function DesktopVideoPlayer({
     videoRef: refs.videoRef,
     src,
     isPremium,
-    autoPlay: shouldAutoPlay
+    autoPlay: shouldAutoPlay,
+    onError,
   });
 
   const {
@@ -378,6 +381,7 @@ export function DesktopVideoPlayer({
             controls={false} // Explicitly disable native controls
             onPlay={handlePlay}
             onPlaying={onPlaybackStarted}
+            onLoadedData={onFirstFrameReady}
             onPause={handlePause}
             onTimeUpdate={handleTimeUpdateEvent}
             onLoadedMetadata={handleLoadedMetadata}

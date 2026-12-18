@@ -6,13 +6,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getVideoDetail } from '@/lib/api/client';
 import { getSourceById } from '@/lib/api/video-sources';
+import type { VideoSource } from '@/lib/types';
 
 export const runtime = 'edge';
 
 /**
  * Shared handler for fetching video details
  */
-async function handleDetailRequest(id: string | null, source: string | null, method: string) {
+async function handleDetailRequest(id: string | null, source: string | VideoSource | null, signal: AbortSignal) {
   // Validate input
   if (!id) {
     return NextResponse.json(
@@ -48,7 +49,7 @@ async function handleDetailRequest(id: string | null, source: string | null, met
 
   // Fetch video detail without validation (already validated during search)
   try {
-    const videoDetail = await getVideoDetail(id, sourceConfig);
+    const videoDetail = await getVideoDetail(id, sourceConfig, signal);
 
     // Skip validation - videos are already checked during search
     // Just return the episodes as-is
@@ -57,16 +58,16 @@ async function handleDetailRequest(id: string | null, source: string | null, met
     return NextResponse.json({
       success: true,
       data: videoDetail,
-    });
+    }, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (error) {
     console.error('Detail API error:', error);
 
     return NextResponse.json(
       {
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to fetch video detail',
+        error: error instanceof Error && error.name === 'TimeoutError' ? '片源连接超时，请尝试其他来源' : '视频源不可用，请尝试其他来源',
       },
-      { status: 500 }
+      { status: error instanceof Error && error.name === 'TimeoutError' ? 504 : 502, headers: { 'Cache-Control': 'private, no-store' } }
     );
   }
 }
@@ -77,7 +78,7 @@ export async function GET(request: NextRequest) {
     const id = searchParams.get('id');
     const source = searchParams.get('source');
 
-    return await handleDetailRequest(id, source, 'GET');
+    return await handleDetailRequest(id, source, request.signal);
   } catch (error) {
     console.error('Detail API error:', error);
 
@@ -97,7 +98,7 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const { id, source } = body;
 
-    return await handleDetailRequest(id, source, 'POST');
+    return await handleDetailRequest(id, source, request.signal);
   } catch (error) {
     console.error('Detail API error:', error);
 

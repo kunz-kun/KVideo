@@ -22,6 +22,8 @@ export function useHlsPlayer({
     onError
 }: UseHlsPlayerProps) {
     const hlsRef = useRef<Hls | null>(null);
+    const callbacks = useRef({ onError, onAutoPlayPrevented });
+    useEffect(() => { callbacks.current = { onError, onAutoPlayPrevented }; }, [onError, onAutoPlayPrevented]);
     const { adFilterMode, adKeywords } = usePlayerSettings(isPremium);
     const { mediaProxyEnabled } = useRuntimeFeatures();
     const isAdFilterEnabled = adFilterMode !== 'off';
@@ -38,6 +40,20 @@ export function useHlsPlayer({
 
         let hls: Hls | null = null;
         let extraBlobs: string[] = [];
+        let disposed = false;
+        const nativeController = new AbortController();
+        const cleanupNative: (() => void)[] = [];
+        let hasFirstFrame = false;
+        const onLoaded = () => { hasFirstFrame = true; clearTimeout(startupDeadline); };
+        // Fail a stalled initial load promptly; never time out an already decoded/paused video.
+        const startupDeadline = setTimeout(() => {
+            if (!disposed && !hasFirstFrame && video.readyState < 2) {
+                hls?.destroy();
+                nativeController.abort();
+                callbacks.current.onError?.('视频首帧加载超时，请重试或选择其他片源');
+            }
+        }, 22000);
+        video.addEventListener('loadeddata', onLoaded);
 
         // Check if HLS is supported natively (Safari, Mobile Chrome)
         const isNativeHlsSupported = video.canPlayType('application/vnd.apple.mpegurl');
@@ -82,9 +98,9 @@ export function useHlsPlayer({
                     lowLatencyMode: false,
 
                     // Buffer Settings
-                    maxBufferLength: 120,
-                    maxMaxBufferLength: 240,
-                    maxBufferSize: 120 * 1000 * 1000,
+                    maxBufferLength: 45,
+                    maxMaxBufferLength: 90,
+                    maxBufferSize: 60 * 1000 * 1000,
                     maxBufferHole: 0.5,
 
                     // Start with more buffer
@@ -99,21 +115,24 @@ export function useHlsPlayer({
                     abrBandWidthFactor: 0.8,
                     abrBandWidthUpFactor: 0.7,
 
-                    // Loading Settings
-                    fragLoadingMaxRetry: 6,
-                    fragLoadingRetryDelay: 1000,
-                    fragLoadingMaxRetryTimeout: 64000,
-                    manifestLoadingMaxRetry: 4,
-                    manifestLoadingRetryDelay: 1000,
-                    manifestLoadingMaxRetryTimeout: 64000,
-                    levelLoadingMaxRetry: 4,
-                    levelLoadingRetryDelay: 1000,
-                    levelLoadingMaxRetryTimeout: 64000,
-
-                    // Timeouts
-                    fragLoadingTimeOut: 20000,
-                    manifestLoadingTimeOut: 10000,
-                    levelLoadingTimeOut: 10000,
+                    // Limit initial manifest/playlist retries; leave fragment recovery defaults
+                    // in place once playback succeeds.
+                    manifestLoadPolicy: {
+                        default: {
+                            maxTimeToFirstByteMs: 7000,
+                            maxLoadTimeMs: 9000,
+                            timeoutRetry: { maxNumRetry: 1, retryDelayMs: 0, maxRetryDelayMs: 0 },
+                            errorRetry: { maxNumRetry: 1, retryDelayMs: 300, maxRetryDelayMs: 300 },
+                        },
+                    },
+                    playlistLoadPolicy: {
+                        default: {
+                            maxTimeToFirstByteMs: 7000,
+                            maxLoadTimeMs: 10000,
+                            timeoutRetry: { maxNumRetry: 1, retryDelayMs: 0, maxRetryDelayMs: 0 },
+                            errorRetry: { maxNumRetry: 1, retryDelayMs: 300, maxRetryDelayMs: 300 },
+                        },
+                    },
 
                     // Backbuffer
                     backBufferLength: 90,
@@ -161,7 +180,7 @@ export function useHlsPlayer({
                                 } else {
                                     // All levels are HEVC — warn user
                                     console.warn('[HLS] ⚠️ All levels are HEVC, browser may not support');
-                                    onError?.('检测到 HEVC/H.265 编码，当前浏览器可能不支持');
+                                    // Let the browser attempt decoding; report only a real fatal error.
                                 }
                             }
                         }
@@ -170,7 +189,7 @@ export function useHlsPlayer({
                     if (autoPlay) {
                         video.play().catch((err) => {
                             // console.warn('[HLS] Autoplay prevented:', err);
-                            onAutoPlayPrevented?.(err);
+                            callbacks.current.onAutoPlayPrevented?.(err);
                         });
                     }
                 });
@@ -185,10 +204,10 @@ export function useHlsPlayer({
                         switch (data.type) {
                             case Hls.ErrorTypes.NETWORK_ERROR:
                                 networkErrorRetries++;
-                                if (networkErrorRetries <= MAX_RETRIES) {
+                                if (hasFirstFrame && networkErrorRetries <= MAX_RETRIES) {
                                     hls?.startLoad();
                                 } else {
-                                    onError?.('网络错误：无法加载视频流');
+                                    callbacks.current.onError?.('网络错误：无法加载视频流');
                                     hls?.destroy();
                                 }
                                 break;
@@ -197,13 +216,13 @@ export function useHlsPlayer({
                                 if (mediaErrorRetries <= MAX_RETRIES) {
                                     hls?.recoverMediaError();
                                 } else {
-                                    onError?.('媒体错误：视频格式不支持或已损坏');
+                                    callbacks.current.onError?.('媒体错误：视频格式不支持或已损坏');
                                     hls?.destroy();
                                 }
                                 break;
                             default:
                                 console.error('[HLS] Fatal error, cannot recover:', data);
-                                onError?.(`致命错误：${data.details || '未知错误'}`);
+                                callbacks.current.onError?.(`致命错误：${data.details || '未知错误'}`);
                                 hls?.destroy();
                                 break;
                         }
@@ -223,16 +242,16 @@ export function useHlsPlayer({
             if (isAdFilterEnabled) {
                 const fetchWithFallback = async (url: string): Promise<string> => {
                     try {
-                        const res = await fetch(url);
+                        const res = await fetch(url, { signal: nativeController.signal });
                         if (!res.ok) throw new Error(`HTTP ${res.status}`);
                         return await res.text();
                     } catch (e) {
-                        if (!mediaProxyEnabled) {
+                        if (!mediaProxyEnabled || nativeController.signal.aborted) {
                             throw e;
                         }
                         console.warn(`[HLS Native] Fetch failed for ${url}, trying proxy...`, e);
                         const proxiedUrl = `/api/proxy?url=${encodeURIComponent(url)}`;
-                        const res = await fetch(proxiedUrl);
+                        const res = await fetch(proxiedUrl, { signal: nativeController.signal });
                         if (!res.ok) throw new Error(`Proxy fetch failed: HTTP ${res.status}`);
                         return await res.text();
                     }
@@ -343,7 +362,15 @@ export function useHlsPlayer({
                     }
                 };
 
+                const filterDeadline = setTimeout(() => nativeController.abort(), 6000);
+                cleanupNative.push(() => clearTimeout(filterDeadline));
                 processMasterPlaylist(src).then((result) => {
+                    clearTimeout(filterDeadline);
+                    if (disposed || nativeController.signal.aborted) {
+                        result.allBlobs.forEach(url => URL.revokeObjectURL(url));
+                        if (!disposed) video.src = src;
+                        return;
+                    }
                     video.src = result.masterBlobUrl;
                     extraBlobs = result.allBlobs;
 
@@ -356,7 +383,7 @@ export function useHlsPlayer({
                         blobPlaybackFailed = true;
                         console.warn('[HLS Native] Blob URL playback failed, falling back to original source.');
                         video.removeEventListener('error', onBlobError);
-                        onError?.('当前浏览器不支持广告过滤，已回退到原始视频流');
+
                         // Revoke blob URLs immediately
                         extraBlobs.forEach(url => URL.revokeObjectURL(url));
                         extraBlobs = [];
@@ -380,10 +407,15 @@ export function useHlsPlayer({
                         video.removeEventListener('loadeddata', onLoadedData);
                     };
                     video.addEventListener('loadeddata', onLoadedData);
+                    cleanupNative.push(() => {
+                        clearTimeout(fallbackTimer);
+                        video.removeEventListener('error', onBlobError);
+                        video.removeEventListener('loadeddata', onLoadedData);
+                    });
                 }).catch((e) => {
+                    clearTimeout(filterDeadline);
                     console.warn('[HLS Native] Ad filtering failed, falling back to original source.', e);
-                    onError?.('广告过滤失败，已回退到原始视频流');
-                    video.src = src;
+                    if (!disposed) video.src = src;
                 });
 
             } else {
@@ -403,26 +435,35 @@ export function useHlsPlayer({
                 if (directFailed) return;
                 directFailed = true;
                 if (!mediaProxyEnabled) {
-                    onError?.('当前浏览器不支持 HLS 视频播放。建议使用 Chrome、Edge 或 Safari 浏览器。');
+                    callbacks.current.onError?.('当前浏览器不支持 HLS 视频播放。建议使用 Chrome、Edge 或 Safari 浏览器。');
                     return;
                 }
                 // Try proxied URL as final attempt
                 const proxiedUrl = `/api/proxy?url=${encodeURIComponent(src)}`;
                 video.src = proxiedUrl;
                 video.addEventListener('error', () => {
-                    onError?.('当前浏览器不支持 HLS 视频播放。建议使用 Chrome、Edge 或 Safari 浏览器。');
+                    callbacks.current.onError?.('当前浏览器不支持 HLS 视频播放。建议使用 Chrome、Edge 或 Safari 浏览器。');
                 }, { once: true });
             };
 
             video.addEventListener('canplay', handleCanPlay, { once: true });
             video.addEventListener('error', handleError, { once: true });
+            cleanupNative.push(() => {
+                video.removeEventListener('canplay', handleCanPlay);
+                video.removeEventListener('error', handleError);
+            });
         }
 
         return () => {
+            disposed = true;
+            clearTimeout(startupDeadline);
+            video.removeEventListener('loadeddata', onLoaded);
+            nativeController.abort();
+            cleanupNative.forEach(cleanup => cleanup());
             if (hls) {
                 hls.destroy();
             }
             extraBlobs.forEach(url => URL.revokeObjectURL(url));
         };
-    }, [src, videoRef, autoPlay, onAutoPlayPrevented, onError, isAdFilterEnabled, adFilterMode, adKeywords, mediaProxyEnabled]);
+    }, [src, videoRef, autoPlay, isAdFilterEnabled, adFilterMode, adKeywords, mediaProxyEnabled]);
 }

@@ -14,6 +14,10 @@ export function isCloudflareDeployment(env: EnvLike = process.env): boolean {
   );
 }
 
-export function shouldEnableVercelAnalytics(env: EnvLike = process.env): boolean {
-  return isVercelDeployment(env) && !isCloudflareDeployment(env);
+export function isEdgeOneDeployment(env?: EnvLike): boolean {
+  return (env ? env.NEXT_PUBLIC_KVIDEO_MANAGED_PROVIDER : process.env.NEXT_PUBLIC_KVIDEO_MANAGED_PROVIDER) === 'edgeone';
+}
+
+export function shouldEnableVercelAnalytics(env?: EnvLike): boolean {
+  return isVercelDeployment(env) && !isCloudflareDeployment(env) && !isEdgeOneDeployment(env);
 }

@@ -6,6 +6,7 @@ import { useHistory } from '@/lib/store/history-store';
 import { CustomVideoPlayer } from './CustomVideoPlayer';
 import { VideoPlayerError } from './VideoPlayerError';
 import { VideoPlayerEmpty } from './VideoPlayerEmpty';
+import { recordSourcePlayback } from '@/lib/player/source-health';
 import { usePlayerSettings } from './hooks/usePlayerSettings';
 
 interface VideoPlayerProps {
@@ -24,6 +25,7 @@ interface VideoPlayerProps {
   // Expose current time to parent
   externalTimeRef?: React.MutableRefObject<number>;
   // Resolution callback
+  onPlaybackReady?: () => void;
   onResolutionDetected?: (info: import('./hooks/useVideoResolution').VideoResolutionInfo) => void;
 }
 
@@ -40,6 +42,7 @@ export function VideoPlayer({
   episodeName,
   externalTimeRef,
   onResolutionDetected,
+  onPlaybackReady,
 }: VideoPlayerProps) {
   const [videoError, setVideoError] = useState<string>('');
   const [useProxy, setUseProxy] = useState(false);
@@ -65,7 +68,21 @@ export function VideoPlayer({
   const title = searchParams.get('title') || '未知视频';
 
   const lastPlaybackLogRef = useRef('');
+  const startupRef = useRef({ key: '', start: 0, recorded: false });
+  const attemptKey = JSON.stringify([playUrl, source, currentEpisode, effectiveUseProxy, retryCount]);
+  useEffect(() => {
+    startupRef.current = { key: attemptKey, start: performance.now(), recorded: false };
+    setVideoError('');
+  }, [attemptKey]);
+  const handleFirstFrame = useCallback(() => {
+    onPlaybackReady?.();
+    if (startupRef.current.key === attemptKey && !startupRef.current.recorded) {
+      startupRef.current.recorded = true;
+      recordSourcePlayback(source, isPremium, performance.now() - startupRef.current.start);
+    }
+  }, [attemptKey, source, isPremium, onPlaybackReady]);
   const handlePlaybackStarted = useCallback(() => {
+    handleFirstFrame();
     if (!videoId || !source || !playUrl) return;
     const key = JSON.stringify([videoId, source, currentEpisode, isPremium]);
     if (lastPlaybackLogRef.current === key) return;
@@ -74,7 +91,7 @@ export function VideoPlayer({
       method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
       body: JSON.stringify({ videoId, source, title: videoTitle || title, episodeIndex: currentEpisode, episodeName: episodeName || '', premium: isPremium }),
     }).catch(() => { /* Logging must never interrupt playback. */ });
-  }, [videoId, source, playUrl, currentEpisode, isPremium, videoTitle, title, episodeName]);
+  }, [videoId, source, playUrl, currentEpisode, isPremium, videoTitle, title, episodeName, handleFirstFrame]);
 
   // Get saved progress for this video
   const getSavedProgress = () => {
@@ -145,7 +162,7 @@ export function VideoPlayer({
   }, [saveProgress]);
 
   // Handle video errors
-  const handleVideoError = (error: string) => {
+  const handleVideoError = useCallback((error: string) => {
     console.error('Video playback error:', error);
 
     // Auto-retry with proxy if:
@@ -161,8 +178,13 @@ export function VideoPlayer({
       return;
     }
 
+    if (startupRef.current.key === attemptKey && !startupRef.current.recorded) {
+      startupRef.current.recorded = true;
+      recordSourcePlayback(source, isPremium);
+    }
+    onPlaybackReady?.();
     setVideoError(error);
-  };
+  }, [effectiveUseProxy, proxyMode, attemptKey, source, isPremium, onPlaybackReady]);
 
   const handleRetry = () => {
     if (retryCount >= MAX_MANUAL_RETRIES) return;
@@ -219,6 +241,7 @@ export function VideoPlayer({
           onError={handleVideoError}
           onTimeUpdate={handleTimeUpdate}
           onPlaybackStarted={handlePlaybackStarted}
+          onFirstFrameReady={handleFirstFrame}
           initialTime={getSavedProgress()}
           shouldAutoPlay={shouldAutoPlay}
           totalEpisodes={totalEpisodes}
